@@ -63,6 +63,11 @@ contract PackManager is PackAccount {
 
     // ------------------------------------------------------------------ account hooks
 
+    /// @dev The owner lists their own packs at any backing within the keep floor and FWA's cap.
+    function _ownerChoice() internal view override returns (bool) {
+        return msg.sender == owner();
+    }
+
     /// @dev Everything the manager holds belongs to its owner: no liabilities.
     function _free() internal view override returns (uint256) {
         return address(this).balance;

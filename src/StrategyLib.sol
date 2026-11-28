@@ -76,7 +76,7 @@ library StrategyLib {
     ///         backing proposal per pack. Only while listing is open and a keep cycle repays the
     ///         build at today's quoted price (VaultLib.buildAndList).
     function build(VaultLib.Strategy storage s, IFWAV2 f, IShapePacks packs, IShapes shapes, uint256 units,
-        uint256[] calldata proposals, uint256 minPay, uint256 spent) external returns (uint256)
+        uint256[] calldata proposals, uint256 minPay, uint256 spent, bool ownerChoice) external returns (uint256)
     {
         uint256 gasStart = gasleft() + spent;
         _requireListing(s, f);
@@ -84,7 +84,7 @@ library StrategyLib {
         // Returned packs relist first: a build may not spend the backing booked for idle inventory.
         uint256 idle = IAccount(address(this)).idleEth();
         uint256 booked = s.book.idleFunding;
-        VaultLib.buildAndList(s.params, s.book, f, packs, shapes, units, proposals, idle > booked ? idle - booked : 0);
+        VaultLib.buildAndList(s.params, s.book, f, packs, shapes, units, proposals, idle > booked ? idle - booked : 0, ownerChoice);
         uint256 count = proposals.length;
         emit Built(count, units);
         (, uint256 n) = VaultLib.makeup(units);
@@ -95,7 +95,7 @@ library StrategyLib {
     /// @notice Relist idle packs (returned by bids, withdrawals or expiry) at bounded proposals,
     ///         checked against live economics. No mint: a returned pack is reused as is.
     function list(VaultLib.Strategy storage s, IFWAV2 f, IShapePacks packs, IShapes shapes,
-        uint256[] calldata proposals, uint256 minPay, uint256 spent) external returns (uint256)
+        uint256[] calldata proposals, uint256 minPay, uint256 spent, bool ownerChoice) external returns (uint256)
     {
         uint256 gasStart = gasleft() + spent;
         _requireListing(s, f);
@@ -109,8 +109,8 @@ library StrategyLib {
             uint256 packId = b.idlePacks[b.idlePacks.length - 1];
             uint256 units = b.idleValueOf[packId] / UNIT;
             uint256 backing = proposals[listed];
-            VaultLib.validateBacking(s.params, b, f, address(packs), units, backing,
-                fee, false, b.packShapeCount[packId]);
+            VaultLib.validateBacking(s.params, f, address(packs), units, backing,
+                fee, false, b.packShapeCount[packId], ownerChoice);
             uint256 compensation = VaultLib.quote(s.params,
                 uint256(s.params.gasSchedule.list) + (listed + 1) * s.params.gasSchedule.listed, listed + 1, false);
             if (available < backing + compensation) break;
@@ -269,40 +269,6 @@ library StrategyLib {
         emit TokensBurned(amount);
     }
 
-    /// @notice Identify ETH FWA pushes to this account outside its own calls: a keep payment
-    ///         B (1 - s) or a kick refund B, matched to the open listing with exactly that unique
-    ///         backing. Unmatched ETH stays in the balance as free ETH. Called from `receive()`,
-    ///         which FWA invokes with a 100,000 gas stipend.
-    function receipt(VaultLib.Book storage b, IFWAV2 f, IShapePacks packs, uint256 amount) external {
-        if (b.controlled) return;
-        uint256 fee = f.ownerSettlementFeeBps();
-        if (fee < BPS) {
-            uint256 denominator = BPS - fee;
-            if (amount % denominator == 0 && amount / denominator <= type(uint256).max / BPS) {
-                if (_identify(b, f, packs, amount / denominator * BPS, 1, fee, amount)) return;
-            }
-        }
-        _identify(b, f, packs, amount, 2, fee, amount);
-    }
-
-    function _identify(VaultLib.Book storage b, IFWAV2 f, IShapePacks packs, uint256 backing, uint8 kind,
-        uint256 fee, uint256 amount) private returns (bool)
-    {
-        uint256 id = b.idForBacking[backing];
-        if (id == 0 || b.receipts[id].kind != 0 || amount > type(uint128).max) return false;
-        IFWAView.Listing memory l = IFWAView(address(f)).listings(id);
-        // Admission authenticated the pack and ordinary classification; FWA never changes that
-        // identity, and a lookup is retired before its pack can leave or relist.
-        if (l.depositor != address(this) || l.collection != address(packs) || l.value != backing) return false;
-        if (kind == 1) {
-            if (l.status != LISTING_SETTLED || f.stuckNFTRecipient(id) != address(0)
-                || packs.ownerOf(l.tokenId) != address(f)) return false;
-        } else if (l.status != LISTING_WITHDRAWN) return false;
-        b.receipts[id] = VaultLib.Receipt(uint128(amount), uint16(fee), kind, true);
-        ++b.pendingPlusOne;
-        emit VaultLib.CashReceipt(id, kind, amount);
-        return true;
-    }
 
     // ------------------------------------------------------------------ keeper pay
 
