@@ -911,11 +911,15 @@ library VaultLib {
             if (p.state == ACTIVE) return false;
             if (p.state != ALLOCATED) revert InvalidListing();
             // Keep, relist, expiry or default: B (1 - s) paid, the pack went to the purchaser.
-            // A bid returns the pack to the depositor (or owes it) and pays nothing. A kept pack a
-            // purchaser sends back before this sync resolves as a bid; its B (1 - s) is in the balance.
-            emit Picked(id, !returned);
-            if (!returned) {
+            // A bid returns the same pack unchanged and pays nothing. A pack back here at a different
+            // value was kept and sent back as a gift (perhaps with extra Shapes): it joins inventory at
+            // its actual value. One sent back unchanged books as a bid; its B (1 - s) is in the balance.
+            uint256 actual = owned ? packs.valueOf(p.packId) : p.value;
+            bool kept = !returned || actual != p.value;
+            emit Picked(id, kept);
+            if (kept) {
                 keep(b, id);
+                if (owned) addInventory(b, p.packId, actual);
                 return true;
             }
         } else if (l.status == LISTING_WITHDRAWN) {

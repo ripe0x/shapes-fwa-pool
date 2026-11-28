@@ -18,7 +18,6 @@ equally over active listings; selection odds proportional to 1 / backing. FWA to
 """
 import json
 import copy
-import functools
 import heapq
 import hashlib
 from itertools import islice
@@ -250,20 +249,6 @@ def configured_state(base_fee, values=None):
     return s
 
 
-def backing_proposals(target, positions, minimum=0, maximum=2**256 - 1, count=policy.MAX_BATCH["list"]):
-    """Bounded offchain identifier proposals, using current outstanding identifiers."""
-    if not target:
-        return []
-    return list(_proposals(target, frozenset(p.backing for p in positions.values() if p.state != OWED), minimum, maximum, count))
-
-
-@functools.lru_cache(maxsize=65_536)
-def _proposals(target, reserved, minimum, maximum, count):
-    # Speed only: the proposals are a pure function of these arguments.
-    return tuple(policy.propose_backings(target, len(reserved), count, reserved.__contains__,
-                                         minimum=minimum, maximum=maximum))
-
-
 def economic_nav(v, credit):
     """Independent end-of-run mark, including known outcomes still awaiting bookkeeping.
 
@@ -351,7 +336,7 @@ def bounded_policy_positions(v, now, settlement_window, returned_order, selected
     obtains the identical bounded classes from indexed SQL queries, then hydrates their IDs.
     Text ID ordering matches keeper/index.py's TEXT primary keys.
     """
-    if not v.positions and not v.receipts:
+    if not v.positions:
         return [], owed_after
     limit = policy.MAX_BATCH["sync"]  # keeper.keeper.MAX_CANDIDATES
     positions = v.positions
@@ -359,11 +344,6 @@ def bounded_policy_positions(v, now, settlement_window, returned_order, selected
                        if p.status == SETTLED and p.pack_owned and p.state != OWED),
                       key=lambda i: returned_order.get(i, (selected_times.get(i, 0), i)))[:limit]
     due = list(returned)
-    for i in sorted(v.receipts, key=str)[:limit]:
-        if len(due) == limit:
-            break
-        if i not in due:
-            due.append(i)
     selected = sorted((i for i, p in positions.items()
                        if p.state == ACTIVE and p.status in (ALLOCATED, SETTLED)),
                       key=lambda i: (selected_times.get(i, 0), i))[:limit]
@@ -655,7 +635,7 @@ def run(sc, n_target, seed, days=365, values=None):
         if manager:
             if not exit_requested or owner_processing_blocked:
                 return
-            if credit and not (v.positions or v.idle_packs or v.recovery_packs or v.receipts):
+            if credit and not (v.positions or v.idle_packs or v.recovery_packs):
                 # Collect once after retirement; no needless intermediate exit sweeps.
                 gas = owner_billed('harvest',policy.HARVEST_GAS)
                 if not owner_preflight([owner_estimate('harvest', gas)], max(0, gas_price-tip), 'harvest'):
@@ -666,7 +646,7 @@ def run(sc, n_target, seed, days=365, values=None):
                 unknown_user_gas += int('harvest' not in user_gas or 'harvest' in sc.get('unmeasured_gas_operations',[]))
                 owner_harvest_calls+=1
                 trace_state('owner-harvest-credit', day)
-            if not (v.positions or v.idle_packs or v.recovery_packs or v.receipts) and v.balance:
+            if not (v.positions or v.idle_packs or v.recovery_packs) and v.balance:
                 withdraw_gas = owner_billed('withdraw')
                 if not owner_preflight([owner_estimate('withdraw', withdraw_gas)], max(0, gas_price-tip), 'withdraw'):
                     return
@@ -916,7 +896,7 @@ def run(sc, n_target, seed, days=365, values=None):
                     book_max_units=max([p.units for p in v.positions.values()]+[value//policy.UNIT for value in v.idle_packs],default=0),
                     idle_funding=v.idle_funding,
                     journal_cursor=v.acquisition_cursor, completed_prefix=v.completed_prefix,
-                    pending_receipts=len(v.receipts), routine_budget=v.routine_budget,
+                    routine_budget=v.routine_budget,
                     recent_volume=recent_volume, work_fee=work_fee,
                     slowdown_volume=sc.get("slowdown", 0.0), essential_ceiling=essential_ceiling,
                     pack_units_mask=values["packUnitsMask"], build_units=build_units,
@@ -936,24 +916,22 @@ def run(sc, n_target, seed, days=365, values=None):
                     # Speed only: with no idle pack and idle ETH below one backing, the planner can
                     # use neither list nor build proposals, so skipping them changes no decision.
                     if v.idle_packs or st.idle_eth >= minimum:
+                        # A non-owner keeper lists at exactly the target backing: each relist takes its
+                        # own relistEdgeFor target, a build repeats the desired backing. No identifier
+                        # search; listings may share a backing.
                         chosen = []
                         for value, old_shapes in zip(reversed(v.idle_packs), reversed(v.idle_shapes)):
                             if len(chosen) == policy.MAX_BATCH['list']:
                                 break
                             old_units = value // policy.UNIT
                             target = edge_for(old_units,False,old_shapes)
-                            lo, hi = proposal_limits(st,value,int(S_FEE*10_000),int(BID_RATE*10_000),maximum,
-                                                     units=old_units,retirement_shapes=old_shapes)
-                            proposal = list(_proposals(target, frozenset(p.backing for p in v.positions.values() if p.state != OWED) | frozenset(chosen), lo, hi, 1))
-                            if not proposal:
+                            if not target:
                                 break
-                            chosen += proposal
+                            chosen.append(target)
                         st.backing_proposals = chosen
                         # A newly built pack repays its build from the keep outcome B(k-s), not the bid
                         # outcome B(k-1): backing >= (value + cycle + build) / (k - s) (VaultLib._profitable).
-                        build_minimum, _ = proposal_limits(st,face_value,int(S_FEE*10_000),int(BID_RATE*10_000),maximum,build=True,units=build_units)
-                        build_quote = backing_proposals(backing, v.positions, build_minimum, maximum, policy.MAX_BATCH["build"])
-                        st.build_proposals = build_quote
+                        st.build_proposals = [backing] * policy.MAX_BATCH["build"] if backing else []
                 # Other quote inputs are fixed for this run; price changes still get a fresh quote.
                 construction_key = st.base_fee, st.gas_price
                 if not cached_economics or construction_key not in construction_cache:
@@ -1084,7 +1062,7 @@ def run(sc, n_target, seed, days=365, values=None):
                     fn = action[0]
                     action_meta = {}
                     if fn in ("sync", "syncCheckpoint"):
-                        unexposed = not v.positions and not v.receipts and not v.active_count and not v.active_backing and not v.allocated_value
+                        unexposed = not v.positions and not v.active_count and not v.active_backing and not v.allocated_value
                         rebase_count = len(journal) if unexposed else 0
                         entries = []
                         own = 0
@@ -1197,7 +1175,9 @@ def run(sc, n_target, seed, days=365, values=None):
                                     v.bid_settled(i)
                                     expired_nft += 1
                                     trace_state("expiry-nft", d)
-                            if v.receipts.get(i, (0,))[0] == 1:
+                            # Keep vs bid is read from FWA's record and pack custody (the Picked event),
+                            # not a receipt: a kept pack left the account (SETTLED, not returned).
+                            if v.positions[i].status == SETTLED and not v.positions[i].pack_owned:
                                 v.consume_keep(i)
                             else:
                                 v.sync_owned(i)
@@ -1392,7 +1372,7 @@ def run(sc, n_target, seed, days=365, values=None):
                 owner_charge(set_exit_gas * (gas + tip))
                 unknown_user_gas += int('setExiting' not in user_gas)
                 trace_state('set-exiting', d)
-                if market_pending and (v.positions or v.receipts):
+                if market_pending and v.positions:
                     from manager import owner_processing_reserve
                     owner_processing_pending=market_pending
                     single_gas=owner_billed('processAcquisitions')
@@ -1442,10 +1422,10 @@ def run(sc, n_target, seed, days=365, values=None):
                 unknown_user_gas += int(exit_all and "request_redeem" not in user_gas)
         if exit_all and exit_requested:
             claim_available(gas + tip, d)
-            if manager and not (v.positions or v.idle_packs or v.recovery_packs or v.receipts or credit or v.balance):
+            if manager and not (v.positions or v.idle_packs or v.recovery_packs or credit or v.balance):
                 break
             if not manager and (not v.share_balance("h") and not locked_holder()
-                    and not v.claimable.get("h", 0) and not v.pending_total and not journal and not v.receipts
+                    and not v.claimable.get("h", 0) and not v.pending_total and not journal
                     and not v.locked_shares):
                 break
 
@@ -1457,7 +1437,7 @@ def run(sc, n_target, seed, days=365, values=None):
         gap = paid_in + v.fees_received - v.keeper_paid - v.mint_fees - v.backing_lost - v.settlement_fees - unreconciled_keep - holder_claimed - physical
         assert gap == 0, ('manager cash/assets ledger', gap)
         assert accrued == v.fees_received + credit + sum(p.pending_fees for p in v.positions.values()), 'manager external fee ledger'
-        complete = exit_requested and not (v.positions or v.idle_packs or v.recovery_packs or v.receipts or credit or v.balance)
+        complete = exit_requested and not (v.positions or v.idle_packs or v.recovery_packs or credit or v.balance)
         result = dict(account_kind='manager', initial_funding_wei=deposit, owner_funded_wei=paid_in,
             owner_withdrawn_wei=holder_claimed, owner_wallet_gas_proxy_wei=holder_gas,
             owner_net_wei=holder_claimed-holder_gas-paid_in if complete else None,
@@ -1478,7 +1458,7 @@ def run(sc, n_target, seed, days=365, values=None):
             unknown_owner_gas_calls=unknown_user_gas, owner_exit_work=self_serve,
             routine_unfunded_attempts=routine_unfunded, routine_budget_wei=v.routine_budget,
             routine_period_permission_upper_wei=values['routineCapWei']+now*values['routineRatePerDayWei']//DAY,
-            pending_receipts=len(v.receipts), journal_backlog=len(journal),
+            journal_backlog=len(journal),
             end_open_positions=len(v.positions),end_idle_packs=len(v.idle_packs),end_recovery_packs=len(v.recovery_packs),end_cash_wei=v.balance,
             waiting_observations=manager_waits, first_wait_observation=manager_wait_examples,
             owner_processing_calls=owner_processing_calls,owner_processing_proxy_cost_wei=owner_processing_cost,
@@ -1507,8 +1487,8 @@ def run(sc, n_target, seed, days=365, values=None):
         return result
 
     end_nav = economic_nav(v, credit)
-    unexposed = not v.positions and not v.receipts and not v.active_count and not v.active_backing and not v.allocated_value
-    end_blocked = bool((journal and not unexposed) or v.receipts or (v.allocation_head < len(v.allocation_queue) and
+    unexposed = not v.positions and not v.active_count and not v.active_backing and not v.allocated_value
+    end_blocked = bool((journal and not unexposed) or (v.allocation_head < len(v.allocation_queue) and
                        (v.allocation_queue[v.allocation_head] not in v.positions or
                         v.positions[v.allocation_queue[v.allocation_head]].state != ALLOCATED))
                        or v.unresolved_keep_uplift * 10_000 > end_nav * v.uplift_bound_bps)
@@ -1529,7 +1509,7 @@ def run(sc, n_target, seed, days=365, values=None):
     deployed = sum(p.backing + p.value for p in v.positions.values() if p.status == ACTIVE)
     remaining_locked = locked_holder()
     exit_complete = (exit_requested and not v.share_balance("h") and not remaining_locked
-                     and not v.claimable.get("h", 0) and not unpriced and not journal and not v.receipts
+                     and not v.claimable.get("h", 0) and not unpriced and not journal
                      and not v.locked_shares and not end_blocked)
     physical = (v.balance + sum(v.idle_packs) + sum(v.recovery_packs)
                 + sum(p.value for p in v.positions.values() if p.status in (ACTIVE, ALLOCATED) or p.pack_owned)
@@ -1542,7 +1522,7 @@ def run(sc, n_target, seed, days=365, values=None):
     if timed:
         assert accrued == v.fees_received + credit + sum(p.pending_fees for p in v.positions.values()), "external fee conservation"
     if exit_complete:
-        assert not v.locked_shares and not v.receipts
+        assert not v.locked_shares
         value_end = holder_claimed + holder_cancelled + holder_keeper_pay - holder_gas
         ret = value_end / paid_in - 1
     elapsed = now / DAY if timed else d + 1
@@ -1556,7 +1536,7 @@ def run(sc, n_target, seed, days=365, values=None):
                 avg_book_wei=book_int // max(1, days * DAY) if timed else 0,
                 gas_wait_seconds=gas_wait_seconds, deferred_terminal_seconds=deferred_seconds,
                 settlement_wait_seconds=settlement_wait_seconds,
-                terminal_work=terminal_work, pending_receipts=len(v.receipts), end_pricing_blocked=end_blocked,
+                terminal_work=terminal_work, end_pricing_blocked=end_blocked,
                 skipped_unfunded=skipped_funding, call_limit_days=call_limit_days,
                 self_serve_gas_proxy=(holder_maintenance_gas - holder_keeper_pay if exit_all else self_serve_cost) / deposit,
                 k_eff=accrued / selected_backing if selected_backing else 0.0, missed_alloc=missed_alloc,
@@ -1589,7 +1569,7 @@ def run(sc, n_target, seed, days=365, values=None):
                 operation_end_fees_received_wei=operation_end_fees, holder_rescue_sync_enabled=rescue_sync,
                 operating_active_days=operating_active_days, operation_end_idle_value_wei=operation_end_idle,
                 operation_end_idle_funding_wei=operation_end_funding, operation_end_loose_value_wei=operation_end_loose,
-                exit_stall_journal=bool(journal and not unexposed), exit_stall_receipts=bool(v.receipts),
+                exit_stall_journal=bool(journal and not unexposed),
                 exit_stall_pending_deposit=bool(unpriced), exit_stall_locked=bool(v.locked_shares),
                 exit_stall_free_cash=bool(not exit_complete and last_cash_shortfall),
                 exit_stall_routine_budget=bool(not exit_complete and last_permission_shortfall),

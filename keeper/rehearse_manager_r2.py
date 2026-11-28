@@ -201,7 +201,7 @@ def main():
         return item
     def state(manager):
         return dict(cashWei=integer(cast('balance',manager)),feeCreditWei=number(FWA,'feeCredit(address)(uint256)',manager),
-            **{name:number(manager,name+'()(uint256)') for name in ('openListingCount','idlePackCount','recoveryPackCount','pendingReceipts')})
+            **{name:number(manager,name+'()(uint256)') for name in ('openListingCount','idlePackCount','recoveryPackCount')})
     def quiet_time():
         now=int(rpc('eth_getBlockByNumber','latest',False)['timestamp'],16);phase=now%43200
         if phase>=39600:rpc('evm_setNextBlockTimestamp',now+43200-phase+60);rpc('evm_mine')

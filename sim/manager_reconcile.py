@@ -59,8 +59,8 @@ def replay(path):
         actual=row['state'];step=row['step']
         amounts={'balance':m.balance,'open':len(m.positions),'idle':len(m.idle_packs),'trackedValue':m.tracked_value,'idleValue':m.idle_value,
             'activeBacking':m.active_backing,'activeCount':m.active_count,'feeDebtSum':m.fee_debt_sum,'allocatedValue':m.allocated_value,
-            'idleFunding':m.idle_funding,'completedPrefix':m.completed_prefix,'cursor':m.acquisition_cursor,'pendingReceipts':len(m.receipts),
-            'reservedCount':sum(pos.state!=OWED for pos in m.positions.values()),'feeCredit':m.fee_credit,'reserve':m.reserve,
+            'idleFunding':m.idle_funding,'completedPrefix':m.completed_prefix,'cursor':m.acquisition_cursor,
+            'feeCredit':m.fee_credit,'reserve':m.reserve,
             'routineBudget':m.routine_budget}
         for field,value in amounts.items():check(step,field,value,actual[field])
         check(step,'keeperPay',m.keeper_paid,row['keeperPayCumulativeWei']);check(step,'creatorFees',m.mint_fees,row['creatorFeesCumulativeWei'])

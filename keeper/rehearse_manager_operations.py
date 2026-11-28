@@ -115,7 +115,7 @@ def main():
 
     def account():
         return dict(cashWei=integer(cast('balance', manager)), feeCreditWei=number(FWA, 'feeCredit(address)(uint256)', manager),
-                    **{k: number(manager, k + '()(uint256)') for k in ('openListingCount', 'idlePackCount', 'recoveryPackCount', 'pendingReceipts')})
+                    **{k: number(manager, k + '()(uint256)') for k in ('openListingCount', 'idlePackCount', 'recoveryPackCount')})
 
     data = work / 'keeper'; data.mkdir()
     state_path = data / 'keeper-state.json'

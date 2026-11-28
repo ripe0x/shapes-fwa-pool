@@ -39,7 +39,7 @@ library ReconcileTrace {
         out = string.concat(out, ',"activeCount":', vm.toString(active), ',"feeDebtSum":', vm.toString(debt), ',"allocatedValue":', vm.toString(allocated));
         out = string.concat(out, ',"idleFunding":', vm.toString(v.idleFunding()));
         out = string.concat(out, ',"completedPrefix":', vm.toString(v.fwa().nextSequenceToProcess()), ',"cursor":', vm.toString(v.acquisitionCursor()));
-        out = string.concat(out, ',"pendingReceipts":', vm.toString(v.pendingReceipts()), ',"reservedCount":', vm.toString(v.reservedCount()), ',"positions":[');
+        out = string.concat(out, ',"positions":[');
         uint256[] memory ids = TestVaultOps.open(v);
         for (uint256 i; i < ids.length; ++i) {
             if (i != 0) out = string.concat(out, ',');

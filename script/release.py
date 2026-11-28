@@ -332,8 +332,20 @@ def validate_compiled_manager_abi(manager_abi, factory_abi):
             raise ValueError(f"compiled manager {name} does not match the owner-controlled migration ABI")
     for abi in (manager_abi, factory_abi):
         if any(e.get("name") in ("keeperPolicy", "policy", "setPolicy", "renew", "renewalEligible",
-                "renewalState", "renewalFloat", "renewalQuote", "fundingDeficit") for e in abi):
-            raise ValueError("compiled manager ABI contains retired policy or fresh-renewal machinery")
+                "renewalState", "renewalFloat", "renewalQuote", "fundingDeficit",
+                "idForBacking", "pendingReceipts", "reservedCount", "receipts") for e in abi):
+            raise ValueError("compiled manager ABI contains retired policy, fresh-renewal or unique-backing machinery")
+
+
+def validate_settlement_events(vaultlib_abi):
+    """Settlement classifies keep vs bid from FWA's record and pack custody, emitting Picked; the
+    unique-backing receipt events are gone. These events live in the linked VaultLib, not a clone's ABI."""
+    events = {e.get("name") for e in vaultlib_abi if e.get("type") == "event"}
+    if "Picked" not in events:
+        raise ValueError("compiled VaultLib must emit Picked for keep/bid settlement")
+    retired = events & {"CashReceipt", "ReceiptConsumed"}
+    if retired:
+        raise ValueError(f"compiled VaultLib still declares retired cash-receipt events: {sorted(retired)}")
 
 
 def _launch_json(path):
@@ -354,10 +366,12 @@ def validate_launch_inputs(values=None, target="combined"):
         validate_manager_factory_values(_launch_json(values or ROOT / "deploy/manager-factory.json"))
         validate_launch_values(_launch_json(ROOT / "deploy/manager.json"), manager=True)
         validate_compiled_manager_abi(artifact("PackManager")["abi"], artifact("PackManagerFactory")["abi"])
+        validate_settlement_events(artifact("VaultLib")["abi"])
         return
     validate_launch_values(_launch_json(values or ROOT / "deploy/mainnet.json"))
     validate_launch_values(_launch_json(ROOT / "deploy/manager.json"), manager=True)
     validate_compiled_launch_abi(artifact("PackVault")["abi"], artifact("PackManagerFactory")["abi"])
+    validate_settlement_events(artifact("VaultLib")["abi"])
 
 
 def normalized(code, link_refs=(), immutables=()):

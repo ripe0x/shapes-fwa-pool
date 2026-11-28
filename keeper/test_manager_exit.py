@@ -10,7 +10,7 @@ OTHER = '0x2222222222222222222222222222222222222222'
 
 def state(**changes):
     return SimpleNamespace(**(dict(account_owner=OWNER, winding_down=False, open_positions=1,
-        idle_packs=0, recovery_packs=0, pending_receipts=0, fee_credit=0, free=10**18) | changes))
+        idle_packs=0, recovery_packs=0, fee_credit=0, free=10**18) | changes))
 
 
 class ManagerExitTests(unittest.TestCase):
@@ -58,8 +58,8 @@ class ManagerExitTests(unittest.TestCase):
         self.assertEqual(to_cast(steps[1], caller_funded=True), ['recoverUnlist(uint256[])', '[7]'])
         self.assertEqual(to_cast(steps[2], caller_funded=True), ['recoverLiquidate(uint256)', 16])
 
-    def test_recovery_inventory_and_pending_receipts_prevent_premature_completion(self):
-        for changes in ({'idle_packs': 1}, {'recovery_packs': 1}, {'pending_receipts': 1}):
+    def test_recovery_inventory_prevents_premature_completion(self):
+        for changes in ({'idle_packs': 1}, {'recovery_packs': 1}):
             s = state(winding_down=True, open_positions=0, **changes)
             self.assertNotIn('withdraw', [x[0] for x in manager_exit_steps(s, OWNER, [('sync', [], 0)])])
 

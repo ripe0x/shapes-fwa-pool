@@ -108,7 +108,7 @@ contract ForkAllocationProofTest is SelectionBase {
         vm.prank(IOwnable(address(FWA)).owner());
         IFwaAdmin(address(FWA)).setOracleExemptCollection(address(PACKS), false);
         // listOnly books ids FWA never issued, so the check reads them as not Active and refuses.
-        vm.expectRevert(L.PendingReceipts.selector);
+        vm.expectRevert(L.StaleAllocation.selector);
         h.proof(FWA, PACKS);
         h.listOnly(3e15 + L.MAX_ALLOCATION_SCAN + 1);
         (bool ok, uint256 small) = _measure();

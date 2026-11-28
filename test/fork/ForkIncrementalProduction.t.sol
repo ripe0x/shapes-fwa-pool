@@ -56,14 +56,6 @@ contract ForkProductionReceiptsTest is SelectionBase {
         vm.cool(address(vault)); vm.cool(address(FWA)); vm.cool(address(PACKS));
     }
 
-    function _assertReceipt(uint256 id, uint256 amount, uint256 atFee, uint256 kind) private view {
-        VaultLib.Receipt memory r = vault.receipts(id);
-        assertTrue(r.initialized, "live identifier has prepared storage");
-        assertEq(r.amount, amount);
-        assertEq(r.feeBps, atFee, "retain payment-time fee");
-        assertEq(r.kind, kind);
-    }
-
     function _catchUp(uint256[] memory ids) private {
         while (vault.acquisitionCursor() < FWA.nextSequenceToProcess()) {
             bytes32 _expected0 = TestVaultOps.configurationHash(vault);
@@ -90,8 +82,6 @@ contract ForkProductionReceiptsTest is SelectionBase {
         _cold();
         vm.prank(primary().purchaser);
         IFwaSettle(address(FWA)).keepNFT(selected);
-        _assertReceipt(selected, expected, atFee, 1);
-        assertEq(vault.pendingReceipts(), 1);
         assertEq(address(vault).balance - before, expected, "absolute ordinary keep payout");
         emit log_named_uint("production vault runtime bytes", address(vault).code.length);
     }
@@ -109,13 +99,9 @@ contract ForkProductionReceiptsTest is SelectionBase {
         vm.expectRevert(StrategyLib.Payment.selector);
         vault.sync(_one(selected), 0, type(uint256).max, _expected2);
         assertEq(vault.acquisitionCursor(), cursor);
-        assertEq(vault.pendingReceipts(), 1);
-        assertEq(vault.idForBacking(B), selected);
         bytes32 _expected3 = TestVaultOps.configurationHash(vault);
         vault.sync(_one(selected), 0, 0, _expected3);
         assertGt(vault.acquisitionCursor(), cursor, "journal precedes terminal reconciliation in the same job");
-        assertEq(vault.pendingReceipts(), 0);
-        assertEq(vault.idForBacking(B), 0);
         (uint256 tracked, uint256 idle,,, , uint256 allocated) = vault.totals();
         assertEq(tracked, 0, "the kept pack leaves no inventory (direct-mint has no loose remainder)");
         assertEq(idle, 0);
@@ -144,25 +130,19 @@ contract ForkProductionReceiptsTest is SelectionBase {
         vm.prank(holder); vault.deposit{value: 0.1 ether + charge}(_expected5);
         uint64 cursor = vault.acquisitionCursor();
         uint256 open = vault.openListingCount();
-        uint256 reserved = vault.reservedCount();
         uint256 balance = address(vault).balance;
         uint256 interval = vault.lastCheckpointInterval();
-        assertEq(vault.pendingReceipts(), 1);
         assertEq(vault.position(selected).state, VaultLib.ACTIVE, "own selection has not reached the book");
         bytes32 _expected6 = TestVaultOps.configurationHash(vault);
         vm.expectRevert(VaultLib.CatchUpFirst.selector);
         vault.checkpoint(0, 0, _expected6);
         assertEq(vault.acquisitionCursor(), cursor);
-        assertEq(vault.pendingReceipts(), 1);
         assertEq(vault.openListingCount(), open);
-        assertEq(vault.reservedCount(), reserved);
-        assertEq(vault.idForBacking(B), selected);
         assertEq(address(vault).balance, balance);
         assertEq(vault.pendingDepositTotal(), 0.1 ether);
         assertEq(vault.processingPool(), charge);
         assertEq(vault.lastCheckpointInterval(), interval);
         _catchUp(_one(selected));
-        assertEq(vault.pendingReceipts(), 0);
         bytes32 _expected7 = TestVaultOps.configurationHash(vault);
         vault.checkpoint(0, 0, _expected7);
         assertGt(vault.shareBalance(holder), 0, "authenticated reconciliation opens the same checkpoint window");
@@ -178,15 +158,12 @@ contract ForkProductionReceiptsTest is SelectionBase {
         uint256 before = buyer.balance;
         vm.prank(buyer); IFwaSettle(address(FWA)).acceptDepositorBid(selected);
         assertEq(buyer.balance - before, B * 9_000 / 10_000);
-        assertEq(vault.pendingReceipts(), 0);
         assertEq(vault.idlePackCount(), 0, "custody alone does not retire the old position");
-        assertEq(vault.idForBacking(B), selected);
         (uint256 tracked, uint256 idle,,,, uint256 allocated) = vault.totals();
         assertEq(tracked, 0.06 ether); assertEq(idle, 0); assertEq(allocated, 0.06 ether);
         assertEq(vault.accountedNav(0), address(vault).balance + 0.06 ether + FWA.feeCredit(address(vault)), "unsynced bid return cannot raise NAV");
         bytes32 _expected9 = TestVaultOps.configurationHash(vault);
         vault.sync(_one(selected), 0, 0, _expected9);
-        assertEq(vault.idForBacking(B), 0);
         assertEq(vault.idlePackCount(), 1);
         (tracked, idle,,,, allocated) = vault.totals();
         assertEq(tracked, 0.06 ether); assertEq(idle, 0.06 ether); assertEq(allocated, 0);
@@ -199,10 +176,8 @@ contract ForkProductionReceiptsTest is SelectionBase {
         bytes32 _expected10 = TestVaultOps.configurationHash(vault);
         vault.list(proposed, 0, _expected10);
         uint256 fresh = vault.openListingAt(0);
-        assertTrue(fresh != selected);
-        assertEq(vault.idForBacking(B), fresh);
-        assertTrue(vault.receipts(fresh).initialized);
-        assertEq(vault.receipts(fresh).kind, 0);
+        assertTrue(fresh != selected, "the returned pack relists under a new listing id at the same backing");
+        assertEq(vault.position(fresh).backing, B);
     }
 
     function test_realTokenBidReturnsPackPreservesPrincipalAndCreatesNoEthReceipt() public {
@@ -224,8 +199,7 @@ contract ForkProductionReceiptsTest is SelectionBase {
         emit log_named_uint("token bid actual FWA tokens out raw", bought);
         assertEq(rewardToken.balanceOf(buyer) - buyerBefore, bought);
         assertEq(fwaEth - address(FWA).balance, payout, "absolute native ETH spent through real rewards/pool route");
-        assertEq(address(vault).balance, vaultEth);
-        assertEq(vault.pendingReceipts(), 0, "token bid must not invent a vault ETH keep receipt");
+        assertEq(address(vault).balance, vaultEth, "token bid pushes no ETH to the vault");
         assertEq(PACKS.ownerOf(pack), address(vault));
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bool identified;
@@ -243,17 +217,15 @@ contract ForkProductionReceiptsTest is SelectionBase {
         vault.sync(_one(selected), 0, 0, _expected12);
         (uint256 tracked, uint256 idle,,,, uint256 allocated) = vault.totals();
         assertEq(tracked, 0.06 ether); assertEq(idle, tracked); assertEq(allocated, 0);
-        assertEq(vault.idForBacking(B), 0);
         assertEq(vault.accountedNav(0), address(vault).balance + 0.06 ether + FWA.feeCredit(address(vault)));
     }
 
-    function test_burnedKeptPackCanStillConsumeReceipt() public {
+    function test_burnedKeptPackLeavesNoRemainder() public {
         _keep(100);
         (,,, uint256 pack,,,,,,,) = FWA.listings(selected);
         vm.prank(primary().purchaser);
         PACKS.redeem(pack);
         _catchUp(_one(selected));
-        assertEq(vault.pendingReceipts(), 0);
         (uint256 tracked,,,,,) = vault.totals();
         assertEq(tracked, 0, "no loose remainder after a kept pack is redeemed by its purchaser");
     }
@@ -274,7 +246,6 @@ contract ForkProductionReceiptsTest is SelectionBase {
         (uint256 tracked, uint256 idle,,,,) = vault.totals();
         assertEq(tracked, 0.07 ether, "the kept six-unit pack extended by one gift unit");
         assertEq(idle, tracked);
-        assertEq(vault.idForBacking(B), 0);
         uint256 before = vault.accountedNav(0);
         bytes32 _expected13 = TestVaultOps.configurationHash(vault);
         vm.expectRevert(PackVault.Nothing.selector);
@@ -329,16 +300,6 @@ contract ForkProductionReceiptsTest is SelectionBase {
         paid += vault.liquidate(16, 0, vault.configurationHash());
         assertEq(vault.openListingCount() + vault.idlePackCount() + vault.recoveryPackCount(), 0);
         assertEq(paid, 0, "every mixed ordinary and oversized-gift exit call is unpaid");
-    }
-
-    function test_feeChangeDoesNotReinterpretReceipt() public {
-        _keep(100);
-        _drain();
-        vm.prank(IOwnable(address(FWA)).owner());
-        IFwaAdmin(address(FWA)).setUint(19, 500);
-        _assertReceipt(selected, B * 9_900 / 10_000, 100, 1);
-        _catchUp(_one(selected));
-        assertEq(vault.pendingReceipts(), 0);
     }
 
     function test_realRefundedForeignTailDoesNotEarnImmediateCompensation() public {
@@ -439,22 +400,18 @@ contract ForkProductionReceiptsTest is SelectionBase {
         uint256 next = block.timestamp - block.timestamp % 12 hours + 11 hours + 46 minutes;
         if (next <= block.timestamp) next += 12 hours;
         vm.warp(next);
-        assertEq(vault.idForBacking(B), selected, "settled bid decoy remains reserved");
-        _assertReceipt(selected, 0, 0, 0);
     }
 
-    function test_productionColdKickAfterFalseSettledBidCandidate() public {
+    function test_productionColdKickRefundsBackingAndResolves() public {
         (uint256 id, uint256 backing) = _kickFixture();
+        (,,, uint256 pack,,,,,,,) = FWA.listings(id);
         uint256 before = address(vault).balance;
         _cold();
         IFwaAdmin(address(FWA)).kickListing(id);
-        assertEq(address(vault).balance - before, backing);
-        assertEq(vault.pendingReceipts(), 1);
-        _assertReceipt(id, backing, 100, 2);
-        _assertReceipt(selected, 0, 0, 0);
+        assertEq(address(vault).balance - before, backing, "full backing refunded into the vault");
+        assertEq(PACKS.ownerOf(pack), address(vault), "kicked pack delivered back");
         _catchUp(_one(id));
         _catchUp(_one(selected));
-        assertEq(vault.pendingReceipts(), 0);
     }
 
     function test_productionLowGasKeepRecordsOrFailsAtomically() public {
@@ -471,12 +428,9 @@ contract ForkProductionReceiptsTest is SelectionBase {
             (bool ok,) = address(FWA).call{gas: limit}(abi.encodeCall(IFwaSettle.keepNFT, (selected)));
             if (ok) {
                 ++successes;
-                assertEq(vault.pendingReceipts(), 1, "every successful payment is recorded");
-                _assertReceipt(selected, B * 9_900 / 10_000, 100, 1);
-                assertEq(address(vault).balance - before, B * 9_900 / 10_000);
+                assertEq(address(vault).balance - before, B * 9_900 / 10_000, "every completed keep pays exactly B(1-s)");
             } else {
                 ++failures;
-                assertEq(vault.pendingReceipts(), 0);
                 assertEq(address(vault).balance, before);
                 (,,,,,,,,,, uint8 status) = FWA.listings(selected);
                 assertEq(status, 2, "failed keep leaves allocation intact");
@@ -499,12 +453,9 @@ contract ForkProductionReceiptsTest is SelectionBase {
             (bool ok,) = address(FWA).call{gas: limit}(abi.encodeCall(IFwaAdmin.kickListing, (id)));
             if (ok) {
                 ++successes;
-                assertEq(vault.pendingReceipts(), 1, "every successful kick is recorded");
-                _assertReceipt(id, backing, 100, 2);
-                assertEq(address(vault).balance - before, backing);
+                assertEq(address(vault).balance - before, backing, "every completed kick refunds the backing");
             } else {
                 ++failures;
-                assertEq(vault.pendingReceipts(), 0);
                 assertEq(address(vault).balance, before);
                 (,,,,,,,,,, uint8 status) = FWA.listings(id);
                 assertEq(status, 1);
@@ -781,52 +732,6 @@ contract ForkProductionFeeWitnessTest is ForkBase {
     }
 }
 
-contract ForkProductionAdmissionTest is ForkBase {
-    receive() external payable {}
-
-    function test_quantizedIntervalBothSidesCollisionsAndHardBounds() public {
-        uint256 gross = vault.requestCharge() + 2 ether;
-        bytes32 _expected34 = TestVaultOps.configurationHash(vault);
-        vm.prank(alice); vault.deposit{value: gross}(_expected34);
-        toBlackout(); checkpoint(); toOpen();
-        VaultLib.Params memory p = vault.getParams(); p.gasCeiling = 1 gwei;
-        bytes32 _expected35 = TestVaultOps.configurationHash(vault);
-        vm.prank(owner); vault.setParams(p, _expected35);
-        vm.prank(IOwnable(address(FWA)).owner());
-        ProductionOracleExempt(address(FWA)).setOracleExemptCollection(address(PACKS), true);
-        (, uint256 target, bool ok) = vault.edge(UNITS); assertTrue(ok);
-        uint256 lower = target / 10_000 * 10_000;
-        uint256 upper = lower + 10_000;
-        assertGt(lower, (uint256(0.06 ether) * 10_000 + 9_499) / 9_500, "economic floor leaves both tag directions usable");
-        uint256 snapshot = vm.snapshotState();
-        uint256[] memory proposed = new uint256[](1); proposed[0] = lower;
-        bytes32 _expected36 = TestVaultOps.configurationHash(vault);
-        vault.build(UNITS, proposed, 0, _expected36);
-        assertEq(vault.position(vault.openListingAt(0)).backing, lower);
-        uint256 balance = address(vault).balance;
-        bytes32 _expected37 = TestVaultOps.configurationHash(vault);
-        vm.expectRevert(VaultLib.InvalidBacking.selector);
-        vault.build(UNITS, proposed, 0, _expected37);
-        assertEq(address(vault).balance, balance, "colliding proposal fails before paid mint");
-        assertTrue(vm.revertToState(snapshot));
-        proposed[0] = upper;
-        bytes32 _expected38 = TestVaultOps.configurationHash(vault);
-        vault.build(UNITS, proposed, 0, _expected38);
-        assertEq(vault.position(vault.openListingAt(0)).backing, upper);
-        assertTrue(vm.revertToState(snapshot));
-        proposed[0] = lower - 20_000;
-        bytes32 _expected39 = TestVaultOps.configurationHash(vault);
-        vm.expectRevert(VaultLib.InvalidBacking.selector);
-        vault.build(UNITS, proposed, 0, _expected39);
-        proposed[0] = lower + 1;
-        bytes32 _expected40 = TestVaultOps.configurationHash(vault);
-        vm.expectRevert(VaultLib.InvalidBacking.selector);
-        vault.build(UNITS, proposed, 0, _expected40);
-        assertEq(vault.reservedCount(), 0);
-        assertEq(vault.idlePackCount(), 0);
-    }
-}
-
 
 contract ForkProductionStagingTest is SelectionBase {
     receive() external payable {}
@@ -859,7 +764,6 @@ contract ForkProductionStagingTest is SelectionBase {
         vm.prank(IOwnable(address(FWA)).owner()); IFwaAdmin(address(FWA)).setUint(10, 1);
         uint256[] memory proposal = TestVaultOps.proposals(vault, 1, UNITS);
         uint256 before = address(vault).balance;
-        uint256 reserved = vault.reservedCount();
         uint256 supply = SHAPES.totalSupply();
         uint256 openBefore = vault.openListingCount();
         // build mints and lists atomically; a rejected foreign autoactivation rolls back the paid
@@ -870,8 +774,6 @@ contract ForkProductionStagingTest is SelectionBase {
         assertEq(address(vault).balance, before, "failed admission returns posted cash atomically");
         assertEq(SHAPES.totalSupply(), supply, "failed admission mints nothing atomically");
         assertEq(vault.idlePackCount(), 0); assertEq(vault.openListingCount(), openBefore);
-        assertEq(vault.reservedCount(), reserved);
-        assertEq(vault.idForBacking(proposal[0]), 0);
         for (uint256 i; i < staged.length; ++i) {
             (,,,,,,,,,, uint8 status) = FWA.listings(staged[i]);
             assertEq(status, 5, "foreign activation also rolls back with rejected admission");
@@ -895,7 +797,6 @@ contract ForkProductionStagingTest is SelectionBase {
         // (every paid mint and every posted backing) rolls back.
         uint256[] memory proposed = TestVaultOps.proposals(vault, 4, UNITS);
         uint256 balance = address(vault).balance;
-        uint256 reserved = vault.reservedCount();
         uint256 supply = SHAPES.totalSupply();
         vm.cool(address(vault)); vm.cool(address(VaultLib)); vm.cool(address(FWA)); vm.cool(address(PACKS));
         bytes32 _expected42 = TestVaultOps.configurationHash(vault);
@@ -907,10 +808,8 @@ contract ForkProductionStagingTest is SelectionBase {
         assertLt(used * 125 / 100, 16_777_216);
         assertEq(address(vault).balance, balance);
         assertEq(SHAPES.totalSupply(), supply, "rejected build mints nothing");
-        assertEq(vault.reservedCount(), reserved);
         assertEq(vault.idlePackCount(), 0);
         assertEq(FWA.activeListingCount(), active, "rejected incidental work is never committed");
-        for (uint256 i; i < proposed.length; ++i) assertEq(vault.idForBacking(proposed[i]), 0);
         for (uint256 i; i < staged.length; ++i) {
             (,,,,,,,,,, uint8 st) = FWA.listings(staged[i]); assertEq(st, 5);
         }

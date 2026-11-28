@@ -58,7 +58,7 @@ def main():
         return receipt
 
     def account():
-        fields={name:I.call(name+'()(uint256)',to=I.MANAGER) for name in ('openListingCount','idlePackCount','recoveryPackCount','pendingReceipts')}
+        fields={name:I.call(name+'()(uint256)',to=I.MANAGER) for name in ('openListingCount','idlePackCount','recoveryPackCount')}
         fields['cashWei']=I.num(I.cast('balance',I.MANAGER));fields['feeCreditWei']=I.call('feeCredit(address)(uint256)',I.MANAGER,to=I.FWA)
         fields['owner']=I.cast('call',I.MANAGER,'owner()(address)');return fields
 
@@ -179,7 +179,7 @@ def main():
         assert I.call('processAcquisitions(uint256)(uint256)',16,to=I.FWA)>0
         for _ in range(8):
             owner_exit();state=account()
-            if all(state[k]==0 for k in ('openListingCount','idlePackCount','recoveryPackCount','pendingReceipts','cashWei','feeCreditWei')):break
+            if all(state[k]==0 for k in ('openListingCount','idlePackCount','recoveryPackCount','cashWei','feeCreditWei')):break
         else:raise RuntimeError('manager exit did not complete in eight bounded CLI passes')
         final=account();state=json.loads(owner_state.read_text());assert state['signed_upper_wei']<=10**16
         for counted in primary_full['counted']+state['counted']:

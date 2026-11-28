@@ -38,21 +38,20 @@ contract ForkReceiptRecoveryVaultTest is SelectionBase {
         uint256 before = address(vault).balance;
         vm.prank(c.purchaser);
         IFwaSettle(address(FWA)).keepNFT(selected);
-        assertEq(address(vault).balance - before, expected);
-        assertEq(vault.pendingReceipts(), 1, "real callback completed within FWA stipend");
+        assertEq(address(vault).balance - before, expected, "real callback completed within FWA stipend");
         assertEq(PACKS.ownerOf(packId), c.purchaser);
-        vm.expectRevert(VaultLib.PendingReceipts.selector);
-        vault.accountedNav(0);
+        // A stranger's ETH now just joins the balance as free ETH; settlement reads FWA's record,
+        // so the stranger cannot change how the selection resolves.
         address stranger = makeAddr("pack-vault-test-real-receipt-stranger");
         assertEq(stranger.code.length, 0);
         assertEq(stranger.balance, 0);
         vm.deal(stranger, expected);
+        uint256 beforeStranger = address(vault).balance;
         vm.prank(stranger);
         (bool sent,) = address(vault).call{value: expected}("");
         assertTrue(sent);
-        assertEq(vault.pendingReceipts(), 1, "stranger adds no forged receipt");
+        assertEq(address(vault).balance - beforeStranger, expected, "stranger ETH is plain free ETH");
         vault.recover(_one(selected), 0);
-        assertEq(vault.pendingReceipts(), 0);
         assertEq(vault.position(selected).state, 0);
         assertEq(vault.idlePackCount(), 0);
         vault.accountedNav(0);
@@ -68,10 +67,8 @@ contract ForkReceiptRecoveryVaultTest is SelectionBase {
         uint256 before = address(vault).balance;
         IFwaFinalize(address(FWA)).finalizeUnsettled(selected);
         assertEq(address(vault).balance - before, B * (10_000 - FWA.ownerSettlementFeeBps()) / 10_000);
-        assertEq(vault.pendingReceipts(), 1, "actual default callback recorded");
         vault.recover(_one(selected), 0);
         assertEq(vault.position(selected).state, 0);
-        assertEq(vault.pendingReceipts(), 0);
         vault.accountedNav(0);
     }
 
@@ -94,7 +91,8 @@ contract ForkReceiptRecoveryVaultTest is SelectionBase {
             (bool ok,) = address(FWA).call{gas: g}(abi.encodeCall(IFwaSettle.keepNFT, (selected)));
             if (ok) {
                 ++succeeded;
-                assertEq(vault.pendingReceipts(), 1, "every completed keep is recorded");
+                assertEq(address(vault).balance - before, B * (10_000 - FWA.ownerSettlementFeeBps()) / 10_000,
+                    "every completed keep pays exactly B(1-s)");
             } else {
                 ++failed;
                 assertEq(address(vault).balance, before, "a failed keep moves nothing");
@@ -157,7 +155,6 @@ contract ForkReceiptRecoveryManagerTest is ForkBase {
         assertEq(address(a).balance - before, backing, "FWA returned full real backing");
         assertEq(_status(id), LISTING_WITHDRAWN);
         assertEq(PACKS.ownerOf(packId), address(a), "pack delivered back");
-        assertEq(a.pendingReceipts(), 1, "real stipend receiver recorded the kick");
 
         uint256[] memory one = new uint256[](1);
         one[0] = id;

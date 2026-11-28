@@ -53,9 +53,7 @@ class CandidateProjectionTest(unittest.TestCase):
                     returned[i] = (1000 + i, i)
                     index.db.execute('INSERT INTO returned VALUES (?,?,?,?)', (str(i), 1000 + i, i, 1))
                 elif 601 <= i <= 625:
-                    status = WITHDRAWN
-                    v.receipts[i] = (2, 1, 0)
-                    index.db.execute('INSERT INTO receipts VALUES (?,?,?)', (str(i), 2, '1'))
+                    status = WITHDRAWN  # kicked, not yet synced: surfaced via the active candidates
                 debt = i % 5
                 v.positions[i] = Position(3, 1, status, state=state, allocated_at=allocated_at,
                                           fee_debt=debt, pack_owned=owned)

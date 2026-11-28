@@ -5,7 +5,6 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {PackVault} from "../../src/PackVault.sol";
 import {PackAccount} from "../../src/PackAccount.sol";
 import {PackManagerFactory} from "../../src/PackManagerFactory.sol";
-import {IFloorOracle} from "../../src/interfaces/External.sol";
 import {VaultLib} from "../../src/VaultLib.sol";
 
 /// @dev Manager design with the maximum 255 packs of every size 3 to 30 units: test builds stay
@@ -15,7 +14,6 @@ uint256 constant ANY_DESIGN = 0x00FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
 /// @dev Test references may enumerate bounded getters; production keepers use indexed events.
 library TestVaultOps {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    uint256 private constant QUANTUM = 10_000;
 
     /// @dev Fund through the real receive path; never fabricate an account's balance.
     function fundTo(PackAccount account, uint256 balance) internal {
@@ -48,34 +46,11 @@ library TestVaultOps {
         }
     }
 
-    /// @dev An offchain search. The onchain admission path independently validates each proposal.
+    /// @dev A non-owner keeper lists at exactly the configured target backing; listings may share it.
     function proposals(PackAccount v, uint256 n, uint256 units) internal view returns (uint256[] memory quotes) {
         quotes = new uint256[](n);
         (, uint256 target,) = v.edge(units);
-        if (target == 0) return quotes;
-        uint256 minimum = 1;
-        uint256 radius = v.reservedCount() + n + 1;
-        uint256 base = (target + QUANTUM - 1) / QUANTUM * QUANTUM;
-        bool exempt = v.fwa().oracleExemptCollections(address(v.packs()));
-        uint256 ceiling = type(uint256).max;
-        if (!exempt) {
-            (, uint256 ask,,) = IFloorOracle(v.fwa().floorOracle()).getFloorRange(address(v.packs()));
-            ceiling = ask * (10_000 + v.fwa().oracleCeilingPremiumBps()) / 10_000;
-        }
-        for (uint256 i; i < n; ++i) {
-            bool found;
-            for (uint256 distance; distance <= radius && !found; ++distance) {
-                for (uint256 side; side < 2; ++side) {
-                    if (side == 0 && base < distance * QUANTUM) continue;
-                    uint256 b = side == 0 ? base - distance * QUANTUM : base + (distance + 1) * QUANTUM;
-                    if (b < minimum || v.idForBacking(b) != 0 || b > ceiling) continue;
-                    bool used;
-                    for (uint256 j; j < i; ++j) if (quotes[j] == b) used = true;
-                    if (!used) { quotes[i] = b; found = true; break; }
-                }
-            }
-            require(found, "test quote interval exhausted");
-        }
+        for (uint256 i; i < n; ++i) quotes[i] = target;
     }
 
     // Packed into one memory pointer so inlined ops spend one stack slot here, not three (via_ir depth).
@@ -125,27 +100,14 @@ library TestVaultOps {
             return 0;
         }
         while (n != 0) {
-            uint256 batch = 1;
             uint256 pack = v.idlePackAt(v.idlePackCount() - 1);
             (, uint256 target,) = v.relistEdgeFor(pack);
             uint256[] memory quotes = new uint256[](1);
-            uint256 radius = v.reservedCount() + 1;
-            uint256 base = (target + QUANTUM - 1) / QUANTUM * QUANTUM;
-            bool found;
-            for (uint256 d; d <= radius && !found; ++d) {
-                for (uint256 side; side < 2; ++side) {
-                    if (side == 0 && base < d * QUANTUM) continue;
-                    uint256 candidate = side == 0 ? base - d * QUANTUM : base + (d + 1) * QUANTUM;
-                    if (candidate != 0 && v.idForBacking(candidate) == 0) {
-                        quotes[0] = candidate; found = true; break;
-                    }
-                }
-            }
-            require(found, "test relist interval exhausted");
+            quotes[0] = target;
             _resumePrank(_pk);
             bytes32 _expected1 = configurationHash(v);
             pay += v.list(quotes, minPay, _expected1);
-            n -= batch;
+            n -= 1;
         }
     }
 

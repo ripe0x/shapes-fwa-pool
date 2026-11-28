@@ -17,8 +17,8 @@ def state(**kw):
                 max_tip=50_000_000, share_bps=2_500, k=1_038_500_000_000_000_000,
                 backing=backing, min_edge_bps=100, settlement_fee_bps=100, mint_fee=5*10**14, settlement_window=3600,
                 blackout=True, queue_drained=True, checkpoint_done_this_interval=False, reserve=10**16,
-                backing_proposals=P.propose_backings(backing, 0, 16, lambda _: False),
-                build_proposals=[-(-backing // 10_000) * 10_000] * 8)
+                backing_proposals=[backing] * 16,
+                build_proposals=[backing] * 8)
     base.update(kw)
     return State(**base)
 
@@ -37,11 +37,11 @@ def main():
     assert "harvest" not in got
     assert "checkpoint" not in got  # terminal work must be reconciled, then re-read before pricing
     assert "checkpoint" in fns(plan(state(listings=act, free=E, pending_deposits=10**17)))
-    # A kept-early booked-Allocated listing (FWA SELFDESTRUCT force-sent the payment: no CashReceipt,
-    # pending_receipts==0) inside the settlement window must be synced before any checkpoint, even in
-    # the checkpoint window, so the keeper never loops a checkpoint the vault reverts on PendingReceipts.
+    # A kept-early booked-Allocated listing (FWA force-sent the payment into receive(), which just
+    # accepts it) inside the settlement window must be synced before any checkpoint, even in the
+    # checkpoint window, so the keeper never loops a checkpoint the vault reverts on StaleAllocation.
     kept_early = state(listings=[Listing(5, SETTLED, allocated_at=10**6 - 10)], pending_deposits=10**17,
-                       free=E, pending_receipts=0)
+                       free=E)
     kept_plan = fns(plan(kept_early))
     assert "sync" in kept_plan and "checkpoint" not in kept_plan, kept_plan
 
@@ -170,7 +170,6 @@ def main():
     assert P.journal_backlog_floor(state(routine_budget=1, **scan)) == (120_000 + 28 * 30_000 + 100_000) * 200_000_000
     assert "checkpoint" in fns(plan(state(journal_cursor=7, completed_prefix=100_007, pending_deposits=E)))
     assert "sync" not in fns(plan(state(journal_cursor=7, completed_prefix=100_007)))
-    assert "checkpoint" not in fns(plan(state(pending_receipts=1, pending_deposits=E)))
     assert "checkpoint" not in fns(plan(state(allocation_stale=True, pending_deposits=E)))
     assert plan(state(journal_cursor=1, completed_prefix=2, **spike)) == []
     assert "sync" not in fns(plan(state(journal_cursor=1, completed_prefix=2, locked_shares=1, open_positions=1, **spike)))
@@ -209,27 +208,8 @@ def main():
               locked_shares=86_597_063_493_129_589, work_fee=20_000_000_000_000)
     assert fns(plan(s)).index("liquidate") < fns(plan(s)).index("checkpoint")
 
-    # Identifiers can go on either side, obey the actual interval, and become reusable.
-    target = 10**16 + 1234
-    used = {target // 10_000 * 10_000, (target // 10_000 + 1) * 10_000}
-    probes = []
-    def occupied(b):
-        probes.append(b)
-        return b in used
-    qs = P.propose_backings(target, len(used), 16, occupied)
-    assert len(qs) == len(set(qs)) == 16 and len(probes) <= 64 * 16
-    assert all(b % 10_000 == 0 and abs(b - target) <= (len(used) + i + 1) * 10_000 for i, b in enumerate(qs))
-    below = P.propose_backings(target, 10, 1, lambda _: False, maximum=target - 1)
-    above = P.propose_backings(target, 10, 1, lambda _: False, minimum=target + 1)
-    assert below[0] < target < above[0]
-    assert P.propose_backings(target, 10, 1, lambda _: False, minimum=target, maximum=target) == []
-    assert P.propose_backings(target, 0, 1, lambda _: False)[0] == target // 10_000 * 10_000
-    assert P.propose_backings(target, 0, 1, lambda _: True) == []
-    crowded_target = 36_300_000_000_000_000
-    crowded = {crowded_target - i * 10_000 for i in range(10_000)}
-    edges = P.propose_backings(crowded_target, len(crowded), 8, crowded.__contains__, maximum=crowded_target)
-    assert len(edges) == 8 and len(set(edges)) == 8
-    assert all(b not in crowded and b <= crowded_target for b in edges)
+    # Backings no longer need to be unique: a non-owner keeper lists each pack at exactly its target
+    # (edge/relistEdgeFor), and several open listings may share one backing.
     # Personal manager (PackManager): no shares, deposits, redemptions or checkpoints; one owner's
     # ETH. The same strategy builds and lists; winding_down is the owner's reversible exit mode.
     mgr = state(pooled=False, listings=act, idle_eth=E, free=E)

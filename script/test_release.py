@@ -235,10 +235,21 @@ class ManagerDeploymentTests(unittest.TestCase):
             bad=[e for e in self.manager_abi if e.get('name') != name]
             with self.assertRaisesRegex(ValueError,name):
                 release.validate_compiled_manager_abi(bad,self.factory_abi)
-        for name in ('renew','renewalFloat','renewalEligible'):
+        for name in ('renew','renewalFloat','renewalEligible','idForBacking','pendingReceipts','reservedCount'):
             bad=copy.deepcopy(self.manager_abi)+[{'type':'function','name':name,'inputs':[],'outputs':[]}]
             with self.assertRaisesRegex(ValueError,'retired'):
                 release.validate_compiled_manager_abi(bad,self.factory_abi)
+
+    def test_settlement_events_require_picked_and_reject_receipt_events(self):
+        vaultlib = release.artifact("VaultLib")["abi"]
+        release.validate_settlement_events(vaultlib)  # the real compiled library passes
+        missing = [e for e in vaultlib if not (e.get('type')=='event' and e.get('name')=='Picked')]
+        with self.assertRaisesRegex(ValueError, 'Picked'):
+            release.validate_settlement_events(missing)
+        for name in ('CashReceipt','ReceiptConsumed'):
+            bad = copy.deepcopy(vaultlib)+[{'type':'event','name':name,'inputs':[],'anonymous':False}]
+            with self.assertRaisesRegex(ValueError, 'retired cash-receipt'):
+                release.validate_settlement_events(bad)
 
     def _encoded_run(self):
         from eth_abi import encode

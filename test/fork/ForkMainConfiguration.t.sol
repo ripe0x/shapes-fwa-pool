@@ -173,9 +173,8 @@ contract ForkMainConfigurationTest is ForkBase {
         vm.prank(fees.admin());
         fees.setMintFee(0.0005 ether);
         creator = fees.pendingFees();
-        uint256[] memory another = proposal();
-        another[0] += 10_000; // each open backing identifier is unique
-        this.buildInRealFeeContext(m, another, m.configurationHash());
+        // Listings may share a backing: the same target builds again.
+        this.buildInRealFeeContext(m, proposal(), m.configurationHash());
         assertEq(fees.pendingFees() - creator, 0.0015 ether, "actual decreased fee paid, never accepted maximum");
         assertEq(m.getParams().acceptedMintFee, 0.0015 ether);
     }
@@ -279,7 +278,8 @@ contract ForkMainConfigurationTest is ForkBase {
             uint256 units = start < 252 ? 3 : 6; // 252 three-unit packs, then 49 six-unit packs
             if (start < 252 && start + count > 252) count = 252 - start;
             uint256[] memory values = new uint256[](count);
-            for (uint256 i; i < count; ++i) values[i] = units * 0.07 ether + (start + i) * 10_000;
+            (, uint256 target,) = m.edge(units); // a keeper lists at exactly the target backing
+            for (uint256 i; i < count; ++i) values[i] = target;
             m.build(units, values, 0, m.configurationHash());
             start += count;
         }

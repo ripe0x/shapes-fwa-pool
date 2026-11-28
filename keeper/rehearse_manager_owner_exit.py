@@ -149,8 +149,8 @@ def main():
             ['address', PARAMS_T, 'uint256', 'bytes32'], [owner, values, full_design(settings), expected], 'setupCreate', base, price, value=3 * 10**18))
         target = read(factory, 'managerAt(uint256)', ['uint256'], [index], ('address',))[0]
         target = to_checksum_address(target)
-        # Canonical backing for the current config: the account owns the ratio, so proposals must equal
-        # preview().backing within one BPS; +i*BPS offsets give the per-listing uniqueness required.
+        # Canonical backing for the current config. The owner may choose any backing between the keep
+        # floor and FWA's cap (_ownerChoice), so these builds vary it; listings may share a backing.
         backing = read(factory, f'preview({PARAMS_T})', [PARAMS_T], [values],
             ('uint256', 'uint256', 'uint256', 'uint256', 'uint256', 'bytes32'))[2]
         for offset in (0, 4):
