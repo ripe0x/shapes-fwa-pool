@@ -1,0 +1,121 @@
+{
+ "status": "DEPLOYED_MAINNET",
+ "deploymentTarget": "manager",
+ "chainId": 1,
+ "rpc": "https://mainnet.gateway.tenderly.co",
+ "sourceRevision": "c0e0474 (main, merge of PR #9; tree identical to signed f7e6672)",
+ "acceptance": {
+  "file": "docs/release/manager-acceptance.json",
+  "sha256": "d447fe7db1e9ba83d23e62e8b3f0e2ed70a298f315cacf601c93657db3971a90",
+  "signature": "deploy/manager-release-acceptance.sig",
+  "manifest_sha256": "e877b9156788005f8c91d4af75db60c93d08eea1b78b63a2e24a4857a2d60bca"
+ },
+ "command": "script/deploy.sh deploy/manager-factory.json --target manager --broadcast (from the main checkout, keystore ripe0x)",
+ "deployer": "0xCB43078C32423F5348Cab5885911C3B5faE217F9",
+ "transactions": [
+  {
+   "contract": "ScanLib",
+   "address": "0x5c77F5Db4fA50f43AD5bE730bA4568Fb21709c7e",
+   "hash": "0xed01f3001472f6b8abf5dbbda01e95e08a69fb25baf9a7c3db8dd8c4582f995c",
+   "block": 26510888,
+   "nonce": 4259,
+   "gasUsed": 3802519,
+   "effectiveGasPriceWei": 55787347
+  },
+  {
+   "contract": "VaultLib",
+   "address": "0x731E46db711bC1Fc1C88d6D553bbc84CA601fDDB",
+   "hash": "0xe625baa06fae9e7a6c07ee04b6caeff5af68c298021e3763fef34d931c675b2c",
+   "block": 26510889,
+   "nonce": 4260,
+   "gasUsed": 4676776,
+   "effectiveGasPriceWei": 57956446
+  },
+  {
+   "contract": "StrategyLib",
+   "address": "0x09A1f926Eb61E802442e1e54221F5FC593d6FaB4",
+   "hash": "0xadeaa6b2bc1add3c8d611dfdc434bec7531763373cb745c81b56c7194efe041a",
+   "block": 26510890,
+   "nonce": 4261,
+   "gasUsed": 2926250,
+   "effectiveGasPriceWei": 56294108
+  },
+  {
+   "contract": "PackManagerFactory",
+   "address": "0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4",
+   "hash": "0x825da7e6328649249e5216ad93ba0bdfa4bd6a30a8ddaf3f216cd9a3bf07ad75",
+   "block": 26510891,
+   "nonce": 4262,
+   "gasUsed": 5555265,
+   "effectiveGasPriceWei": 61389026,
+   "creates": {
+    "PackManager implementation": "0xEB1B5F61e1b4D4cd379DF9aA0421fb25cB34b52F"
+   }
+  }
+ ],
+ "totalPaidWei": 988944703682079,
+ "readback": {
+  "note": "Read from mainnet after deployment; postflight-manager passed in the deploy run.",
+  "factory.implementation": "0xEB1B5F61e1b4D4cd379DF9aA0421fb25cB34b52F",
+  "factory.admin": "0xCB43078C32423F5348Cab5885911C3B5faE217F9",
+  "factory.pendingAdmin": "0x0000000000000000000000000000000000000000",
+  "factory.managerCount": 0,
+  "runtime": {
+   "PackManagerFactory": {
+    "size": 4820,
+    "codehash": "0x6e6eaebb60d604dca3f8823a99b503f809d9c1bb04deb84dbf5457d17fd95f3e"
+   },
+   "PackManager": {
+    "size": 20075,
+    "codehash": "0x453da2fd83e5c17b170c7a192cec1c95d458b2dea99da879114820d15faa987e"
+   },
+   "ScanLib": {
+    "size": 17314,
+    "codehash": "0xb75ed41b98c63b1e26bde2d72030cc4c95969a00ec8b747f574dcbf98b76ed77"
+   },
+   "VaultLib": {
+    "size": 21342,
+    "codehash": "0x2341dfe72460d4616c04a47769065ff9beec4821719d43d3e539f66ac1cbb4b1"
+   },
+   "StrategyLib": {
+    "size": 13261,
+    "codehash": "0x95d638ed32f557df58995d5e1a7610d5f6d2cdb8e7d76bc0978d0e9453ca8b9c"
+   }
+  }
+ },
+ "broadcastFile": "deploy/manager-mainnet-broadcast.json (Forge run-latest.json; Forge's sensitive cache was not copied)",
+ "sharedVaultDeployed": false,
+ "cutover": {
+  "app": {
+   "site": "https://pools.shapes.ripe.wtf",
+   "repo": "ripe0x/shapes-pool-balancer",
+   "revisions": [
+    "d068cb3 MAIN_POOL_OPEN = true",
+    "1e9c3e6 exit mode owner unlist and redeem (PR #59)",
+    "d865ac0 keeper gas quoted at the gas ceiling (PR #60)"
+   ],
+   "env": {
+    "VITE_MANAGER_FACTORY": "0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4",
+    "VITE_MAIN_FROM_BLOCK": "26510891",
+    "VITE_VAULT": "unset"
+   }
+  },
+  "keeper": {
+   "fly_app": "packvault-keeper",
+   "config": "fly.keeper-primary.toml at 4e5b791",
+   "machine": "895994b67919d8 (iad)",
+   "signer": "0x6a899dBAD914Dfc3279551fb84a2439D46cf5684",
+   "signer_nonce_at_start": 0,
+   "signer_balance_at_start_wei": 30000000000000000,
+   "health_at_start": "ok, block 26515622, 0 managers, 0 sent",
+   "backup": "not deployed"
+  }
+ },
+ "notExecutedOnMainnet": [
+  "keeper servicing a real manager",
+  "sync after a real VRF selection",
+  "bid and silent-purchaser outcomes",
+  "FWA crown hold on a real listing",
+  "more than 16 listings"
+ ]
+}

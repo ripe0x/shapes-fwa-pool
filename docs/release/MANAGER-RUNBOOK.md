@@ -1,6 +1,6 @@
-# Manager-only unsigned deployment and operations
+# Manager-only deployment and operations
 
-**Current step: prepare and review an unsigned manager-only package.** The strategy is reuse-only with bounded measured keeper compensation. The numerical candidate, including **50,000 gas overhead**, remains provisional. No public transaction, signature, acceptance, live keeper cutover or merge is authorized by this record. The shared vault is undeployed and its application remains closed.
+**Deployed on mainnet on 2026-11-28.** The owner signed [manager-acceptance.json](manager-acceptance.json) (SHA-256 `d447fe7d…1a90`). The package below was broadcast from main at `c0e0474` at signer nonces 4259 to 4262, blocks 26,510,888 to 26,510,891, and postflight passed. Factory `0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4`, implementation `0xEB1B5F61e1b4D4cd379DF9aA0421fb25cB34b52F`, admin `0xCB43078C32423F5348Cab5885911C3B5faE217F9`. The app (pools.shapes.ripe.wtf) and the Fly keeper `packvault-keeper` (signer `0x6a899dBAD914Dfc3279551fb84a2439D46cf5684`) point at it. Transactions, readback and cutover: [manager-mainnet-deployment.json](../receipts/manager-mainnet-deployment.json). The shared vault is undeployed and its application remains closed. The sections below record the package as prepared before signing.
 
 The complete 21-scalar/29-gas schema, values, bounds and opening arithmetic are in [SETTINGS.md](SETTINGS.md). [OWNER-REQUIREMENTS.md](../../OWNER-REQUIREMENTS.md) supersedes the historical fixed-quote and Fresh renewal design. [REPORT.md](../REPORT.md) records current verification; receipt claims must retain their exact source and configuration.
 
