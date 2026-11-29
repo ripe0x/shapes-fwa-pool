@@ -17,7 +17,9 @@ primary_region = "iad"
   FACTORY = "0x4D86BAaE41b882AAE957D10452f494e95C8DE205"
   RPC_URL = "https://mainnet.gateway.tenderly.co"
   POLL_SECONDS = "60"
-  KEEPER_ARGS = ""  # exit work is unpaid; owners run it with --caller-funded-exit
+  # 0.00002 ETH per transaction absorbs gas-estimate overshoot on syncs that receipts show are profitable
+  # up to the 0.5 gwei ceiling; --max-total-loss-wei (0.005 ETH) still caps the total. Exit work stays unpaid.
+  KEEPER_ARGS = "--max-loss-wei 20000000000000"
   KEEPER_KEYSTORE_PATH = "/secrets/keystore.json"
   KEEPER_PASSWORD_FILE = "/secrets/password"
 
@@ -28,6 +30,16 @@ primary_region = "iad"
 [[files]]
   guest_path = "/secrets/password"
   secret_name = "KEEPER_PASSWORD_B64"
+
+# Fly marks the machine unhealthy when /health fails: no pass for 2 minutes, or the last pass erred.
+[checks]
+  [checks.health]
+    type = "http"
+    port = 8788
+    path = "/health"
+    interval = "60s"
+    timeout = "10s"
+    grace_period = "3m"
 
 [mounts]
   source = "keeper_state"
