@@ -1,0 +1,97 @@
+{
+ "status": "DEPLOYED_MAINNET",
+ "release": "v2 (D89, A9.10)",
+ "deploymentTarget": "manager",
+ "chainId": 1,
+ "rpc": "https://mainnet.gateway.tenderly.co",
+ "sourceRevision": "9b90e8d (main, merge of PR #10)",
+ "acceptance": {
+  "file": "docs/release/manager-acceptance.json",
+  "sha256": "bb9f5db290bd1e444e2877bf5871b8ce5b534ad696ad20fdacecd6e72b0279b6",
+  "signature": "deploy/manager-release-acceptance.sig",
+  "manifest_sha256": "1b41c8b58524f62ae7a16ba61e5a389fbd9d392458d4d41c488ad8f19132ad9b"
+ },
+ "command": "script/deploy.sh deploy/manager-factory.json --target manager --broadcast (main checkout, keystore ripe0x)",
+ "deployer": "0xCB43078C32423F5348Cab5885911C3B5faE217F9",
+ "transactions": [
+  {
+   "contract": "ScanLib",
+   "address": "0x1d4e197dd9423981056e375f2ad4b108665c397e",
+   "hash": "0x44473dd886e851932529785a2703ff72283eed951a2fcd2a1a5d2a25d8f0c0d4",
+   "block": 26517683,
+   "nonce": 4270,
+   "gasUsed": 3802519,
+   "effectiveGasPriceWei": 45829911,
+   "status": "0x1"
+  },
+  {
+   "contract": "VaultLib",
+   "address": "0x82191be15845a41114bf2dc1b17454dbe69abf1f",
+   "hash": "0x1a48c52f4a58f3179e547b2b8bbddb3e4e3f1ece6b98283d563c8fa220ce3709",
+   "block": 26517684,
+   "nonce": 4271,
+   "gasUsed": 4510369,
+   "effectiveGasPriceWei": 42840590,
+   "status": "0x1"
+  },
+  {
+   "contract": "StrategyLib",
+   "address": "0x47e3a988dcfd926188fa8e5998317f51c768f9f3",
+   "hash": "0xb5fc4f466022876aea1107eeda6aca8af353a869d18df41c3d0a1d8dff468de4",
+   "block": 26517685,
+   "nonce": 4272,
+   "gasUsed": 2517143,
+   "effectiveGasPriceWei": 46605352,
+   "status": "0x1"
+  },
+  {
+   "contract": "PackManagerFactory",
+   "address": "0x4d86baae41b882aae957d10452f494e95c8de205",
+   "hash": "0xd05d3e8bf095221bf88abf0f52a232844878aed50503bef4c6d44d88ae34dabe",
+   "block": 26517686,
+   "nonce": 4273,
+   "gasUsed": 5440864,
+   "effectiveGasPriceWei": 45034927,
+   "status": "0x1"
+  }
+ ],
+ "totalPaidWei": 729837225029783,
+ "readback": {
+  "factory.implementation": "0x92a79bCBAb6fC6121bc586D4Daee12F4d7eB2118",
+  "factory.admin": "0xCB43078C32423F5348Cab5885911C3B5faE217F9",
+  "factory.pendingAdmin": "0x0000000000000000000000000000000000000000",
+  "factory.managerCount": 0,
+  "runtime": {
+   "PackManagerFactory": {
+    "address": "0x4D86BAaE41b882AAE957D10452f494e95C8DE205",
+    "size": 4820,
+    "codehash": "0xae31fd6ab6e0cd2e306c2f30043937d928b047bb1358047d50351b0fcf050bda"
+   },
+   "PackManager": {
+    "address": "0x92a79bCBAb6fC6121bc586D4Daee12F4d7eB2118",
+    "size": 19542,
+    "codehash": "0xe0696d40b6888830438e0ca568523b32b534bd8cfa501fc0489d670e03a056ce"
+   },
+   "ScanLib": {
+    "address": "0x1d4e197dd9423981056e375f2ad4b108665c397e",
+    "size": 17314,
+    "codehash": "0x3c646a788a2cbfe05ccf731c8807bb19d19435d7666c530ebc52d469fa934cd2"
+   },
+   "VaultLib": {
+    "address": "0x82191be15845a41114bf2dc1b17454dbe69abf1f",
+    "size": 20572,
+    "codehash": "0x2ff7d537184c2e7ef108d2402768acb2fcf236e05f9890968d925c1f24f117b5"
+   },
+   "StrategyLib": {
+    "address": "0x47e3a988dcfd926188fa8e5998317f51c768f9f3",
+    "size": 11373,
+    "codehash": "0xac2d9fd0f06309f454fdac8b067edcfc5a80c4d460235c34c84cfbf3e1bf9530"
+   }
+  }
+ },
+ "backingRatioBps": 10800,
+ "broadcastFile": "deploy/manager-v2-mainnet-broadcast.json",
+ "supersedes": "v1 factory 0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4 (docs/receipts/manager-mainnet-deployment.json)",
+ "cutover": "pending: app VITE_MANAGER_FACTORY and keeper FACTORY still point at v1",
+ "sharedVaultDeployed": false
+}
