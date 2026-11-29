@@ -37,7 +37,7 @@ def fingerprint(manager, pack):
         cash=rpc('eth_getBalance',manager,'latest'),
         config='0x'+call(manager,'configurationHash()',returns=('bytes32',)).hex(),
         openCount=call(manager,'openListingCount()'),idleCount=call(manager,'idlePackCount()'),
-        recoveryCount=call(manager,'recoveryPackCount()'),pendingReceipts=call(manager,'pendingReceipts()'),
+        recoveryCount=call(manager,'recoveryPackCount()'),
         feeCredit=call(FWA,'feeCredit(address)',('address',),(manager,)),
         nextSequence=call(FWA,'nextSequenceToProcess()'),
         unsettled=call(FWA,'unsettledAcquisitionCount()'),

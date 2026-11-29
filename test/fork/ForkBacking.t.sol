@@ -110,14 +110,15 @@ contract ForkBackingTest is ForkBase {
         assertEq(highCeil, lowCeil, "backing is independent of the keeper gas ceiling");
     }
 
-    /// The manager backing, 1.1053x face (a keep at FWA's 5% settlement-fee cap repays the pack and
-    /// a 0.0005 ETH mint fee per unit, the worst case: 0.033159 ETH on a 0.03 pack), builds and lists on the real pool even at a 5 gwei
-    /// ceiling: the gate charges a selection neither gas nor the one-time build.
+    /// The manager backing, 1.08x face (A9.10: keeping beats FWA's ETH and token bids for the purchaser,
+    /// and a keep at FWA's 5% settlement-fee cap still returns the pack's face; 0.0324 ETH on a 0.03 pack),
+    /// builds and lists on the real pool even at a 5 gwei ceiling: the gate charges a selection neither gas
+    /// nor the one-time build.
     function test_lowBackingBuildsRegardlessOfGas() public {
         _exempt(true);
         _setCeiling(5 gwei);
         VaultLib.Params memory p = vault.getParams();
-        p.backingRatioBps = 11_053;
+        p.backingRatioBps = 10_800;
         bytes32 expected = TestVaultOps.configurationHash(vault);
         vm.prank(owner);
         vault.setParams(p, expected);
@@ -125,17 +126,21 @@ contract ForkBackingTest is ForkBase {
         (, uint256 backing, bool ok) = vault.edge(UNITS);
         assertTrue(ok, "gas does not block the break-even backing");
         assertEq(backing, _target(UNITS));
-        assertEq(backing, UNITS * 0.01 ether * 11_053 / 10_000 / 10_000 * 10_000, "absolute backing");
+        assertEq(backing, UNITS * 0.01 ether * 10_800 / 10_000 / 10_000 * 10_000, "absolute backing");
         vm.prank(keeper);
         TestVaultOps.restock(vault, 1, UNITS, 0);
         uint256[] memory ids = TestVaultOps.open(vault);
         assertEq(ids.length, 1, "the build lists");
         (,, uint128 posted) = TestVaultOps.position(vault, ids[0]);
         assertGe(posted, FLOOR);
-        // At FWA's immutable 5% settlement-fee cap and the 0.0005 ETH mint fee. Worst case is one
-        // 0.01 ETH Shape per unit, one mint fee each.
-        assertGe(backing * 9_500 / 10_000, UNITS * 0.01 ether + UNITS * 0.0005 ether, "a keep at the 5% cap repays the pack and its mints");
+        uint256 face = UNITS * 0.01 ether;
+        // At FWA's immutable 5% settlement-fee cap a keep still returns the pack's face.
+        assertGe(backing * 9_500 / 10_000, face, "a keep at the 5% cap returns the pack's face");
+        // Keeping beats both bids for the purchaser, read from the live pool.
+        assertLt(backing * FWA.settlementDiscountBps() / 10_000, face, "ETH bid pays less than the pack");
+        assertLt(backing * FWA.tokenSettlementDiscountBps() / 10_000, face, "token bid pays less than the pack");
         uint256 small = 3 * 0.01 ether;
-        assertGe(small * 11_053 / 10_000 * 9_500 / 10_000, small + 3 * 0.0005 ether, "also for a 0.03 ETH pack");
+        assertGe(small * 10_800 / 10_000 * 9_500 / 10_000, small, "also for a 0.03 ETH pack");
+        assertLt(small * 10_800 / 10_000 * 9_150 / 10_000, small, "token bid below a 0.03 ETH pack");
     }
 }

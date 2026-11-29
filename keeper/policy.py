@@ -13,7 +13,6 @@ wind-down. Everything else (new packs, relists, fee harvests, deposit pricing, t
 burns) waits for gas to fall. Whether a keeper accepts the loss on liability work above the
 ceiling is the executor's choice (keeper.py --max-loss-wei), not the vault's.
 """
-import functools
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,7 +91,6 @@ class State:
     idle_funding: int = 0  # prior idle packs' maintained future backing commitments
     journal_cursor: int = 0
     completed_prefix: int = 0
-    pending_receipts: int = 0
     allocation_stale: bool = False
     own_journal_pending: bool = False
     witness_id: int = 0
@@ -182,7 +180,7 @@ def position_value(s, units=None):
 
 
 def edge_backing(k, cap, s_bps, units, gas_ceiling, work_fee, min_edge_bps=100,
-                 discount_bps=9_150, price=None, mint_fee=5*10**14, backing_ratio_bps=11_053,
+                 discount_bps=9_150, price=None, mint_fee=5*10**14, backing_ratio_bps=10_800,
                  gas_schedule=None, newly_built=True, reference_units=None, retirement_shapes=None):
     """Adjustable ratio backing, with actual FWA admission and no buyer-choice preference.
     Gas and build arguments are accepted for callers but no longer priced (VaultLib._profitable)."""
@@ -194,44 +192,6 @@ def edge_backing(k, cap, s_bps, units, gas_ceiling, work_fee, min_edge_bps=100,
     ok = (cap != 0 and k >= 10**18 + min_edge_bps * 10**14 and desired >= floor
           and desired * (k - s_bps * 10**14) // 10**18 >= value)  # VaultLib._profitable: no gas or build cost
     return desired if ok else 0
-
-
-def propose_backings(target, reserved_count, count, is_reserved, minimum=0, maximum=2**256 - 1, nonce=0):
-    """Bounded local probes for unique quantized receipt identifiers, never an onchain search.
-
-    Nearby quotes come first. A deterministic scatter avoids repeatedly probing a crowded center;
-    the next pinned block changes nonce. Missing a free interval waits safely for another pass.
-    is_reserved queries the local index; signed-call preflight authenticates current chain state.
-    """
-    if target <= 0:
-        return []
-    quantum = 10_000
-    base = target // quantum * quantum
-    proposals, used = [], set()
-    for i in range(count):
-        width = reserved_count + i + 1
-        for offset in _probe_offsets(nonce, target, i, width):
-            proposed = base + offset * quantum
-            if (proposed <= 0 or proposed < minimum or proposed > maximum
-                    or abs(proposed - target) > width * quantum or proposed in used or is_reserved(proposed)):
-                continue
-            proposals.append(proposed)
-            used.add(proposed)
-            break
-        else:
-            break
-    return proposals
-
-
-@functools.lru_cache(maxsize=65_536)
-def _probe_offsets(nonce, target, i, width):
-    # Test the actual band edges too: a dense run around the target must not require luck.
-    offsets = [0] + [sign * j for j in range(1, 9) for sign in (1, -1)]
-    offsets += [width, -width, max(width - 1, 0), -max(width - 1, 0)]
-    for attempt in range(43):
-        word = int.from_bytes(hashlib.sha256(f"{nonce}:{target}:{i}:{attempt}".encode()).digest(), "big")
-        offsets.append(word % (2 * width + 1) - width)
-    return tuple(offsets)
 
 
 def cycle_net(s):
@@ -335,7 +295,7 @@ def plan(s):
     active = [l for l in s.listings if l.status == ACTIVE]
     shortfall = max(0, s.owed_estimate - s.free)
     catchup = s.journal_cursor < s.completed_prefix
-    unexposed = not s.open_positions and not s.active_count and not s.pending_receipts and not s.listings
+    unexposed = not s.open_positions and not s.active_count and not s.listings
     checkpoint_due = (s.blackout and s.queue_drained and (not s.checkpoint_done_this_interval or (s.caller_funded_exit and s.locked_shares))
                       and (s.pending_deposits or s.locked_shares or s.distribution_bps))
     scanning = scan_vault(s) and not unexposed
@@ -377,7 +337,7 @@ def plan(s):
     #    cheaper than one unlist. Full exits collect the same fees through unlisting and
     #    checkpoint, so they never pay for a redundant claim first.
     full_exit = s.total_shares and s.locked_shares + 10**15 >= s.total_shares
-    credit_checkpoint = checkpoint_due and not catchup and not due and not s.pending_receipts and not s.allocation_stale
+    credit_checkpoint = checkpoint_due and not catchup and not due and not s.allocation_stale
     if credit_checkpoint:
         shortfall = max(0, shortfall - s.fee_credit)
     earning, amount = [], 0 if credit_checkpoint else s.fee_credit
@@ -417,7 +377,7 @@ def plan(s):
     # 4. Checkpoint in FWA's blackout with its queue drained, only when holders have flows.
     #    Personal managers have no shares, deposits or checkpoints (s.pooled is False), so the pool
     #    flow fields stay zero and this never fires for them.
-    if (s.pooled and s.blackout and s.queue_drained and (not catchup or unexposed) and not s.pending_receipts
+    if (s.pooled and s.blackout and s.queue_drained and (not catchup or unexposed)
             and not s.allocation_stale and not due and (not s.checkpoint_done_this_interval or (s.caller_funded_exit and s.locked_shares))
             and (s.locked_shares or (s.pending_deposits and not spike and not s.caller_funded_exit) or (s.distribution_due and not spike and not s.caller_funded_exit))):
         out.append(("checkpoint", s.witness_id))
@@ -484,7 +444,7 @@ def reserve_need(s):
 def journal_backlog_floor(s):
     """Packed journal floor; own transitions, terminal work and distribution proof can add cost."""
     q = s.gas_schedule
-    if not s.open_positions and not s.active_count and not s.pending_receipts and not s.listings:
+    if not s.open_positions and not s.active_count and not s.listings:
         return 0
     records = s.completed_prefix - s.journal_cursor
     if records and scan_vault(s):
@@ -547,8 +507,6 @@ def status(s, planned=None):
             # Cash is ETH the vault holds; permission is the routine budget. Neither creates the other.
             out.append(("MAINTENANCE_UNFUNDED", "wait", f"new exposure waits: known backlog {floor} wei exceeds "
                         + " and ".join(f"routine {n}" for n in short)))
-    if s.pending_receipts:
-        out.append(("RECEIPTS_PENDING", "wait", f"{s.pending_receipts} identified payments require reconciliation"))
     if s.allocation_stale:
         out.append(("ALLOCATION_CLEANUP", "wait", "resolved allocation queue heads require bounded cleanup"))
     if shortfall:

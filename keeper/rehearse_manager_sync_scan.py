@@ -297,11 +297,11 @@ def main():
         if not args.multi:
             send(purchaser, FWA, 'acceptDepositorBid(uint256)', ('uint256',), (meta['listing'],))
             mine_to_request_deadline()
-        # An added listing remains genuine, funded and unique. FWA's real completed queue
-        # makes the bounded scan cheaper than journal reads.
+        # Each added listing is genuine and funded. A non-owner keeper lists at exactly edge()'s target;
+        # listings may share a backing now. FWA's real completed queue makes the bounded scan cheaper.
         initial = 2 if args.multi else 1
         for index in range(initial,args.scan_positions):
-            backing = 21*10**16 + (index if args.multi else index)*10_000
+            backing = read(manager, 'edge(uint256)', ('uint256',), (3,), returns=('uint256','uint256','bool'))[1]
             send(keeper, manager, 'build(uint256,uint256[],uint256,bytes32)',
                  ('uint256','uint256[]','uint256','bytes32'), (3,[backing],0,config()), paid=True)
         assert number(manager, 'openListingCount()') == args.scan_positions

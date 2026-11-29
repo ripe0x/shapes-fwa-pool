@@ -346,7 +346,7 @@ def read_state(vault, slowdown, burn=False, pooled=True):
         open_positions=num(at(vault, "openListingCount()(uint256)")), active_count=total[3], witness_id=witness,
         journal_cursor=num(at(vault, "acquisitionCursor()(uint64)")),
         completed_prefix=num(at(FWA, "nextSequenceToProcess()(uint64)")),
-        pending_receipts=num(at(vault, "pendingReceipts()(uint256)")), allocation_stale=allocation[4] == "true",
+        allocation_stale=allocation[4] == "true",
         own_journal_pending=own_journal_pending,
         winding_down=at(vault, "windingDown()(bool)") == "true",
         listing_paused=at(vault, "listingPaused()(bool)") == "true", distribution_bps=dist_bps,
@@ -383,37 +383,18 @@ def read_state(vault, slowdown, burn=False, pooled=True):
             pass
     if (state.backing or idle_candidates) and state.gas_price <= state.gas_ceiling and not state.winding_down \
             and not state.listing_paused and state.queue_drained:
-        packs = prospective(vault, "packs()(address)")
-        fee, discount = num(prospective(FWA, "ownerSettlementFeeBps()(uint256)")), num(prospective(FWA, "settlementDiscountBps()(uint256)"))
-        cap = 2**256 - 1
-        if prospective(FWA, "oracleExemptCollections(address)(bool)", packs) != "true":
-            oracle = prospective(FWA, "floorOracle()(address)")
-            _, ask, _, _ = lines(prospective(oracle, "getFloorRange(address)(uint256,uint256,uint48,uint48)", packs))
-            cap = num(ask) * (10_000 + num(prospective(FWA, "oracleCeilingPremiumBps()(uint256)"))) // 10_000
-        reserved = num(prospective(vault, "reservedCount()(uint256)"))
-        lo, hi = proposal_limits(state, build_units * policy.UNIT, fee, discount, cap, build=True, units=build_units)
-        # build lists every pack at once: each proposal must be a distinct identifier inside the
-        # interval the contract widens by one quantum per admission (reservedCount + i + 1).
-        state.build_proposals = policy.propose_backings(state.backing, reserved, policy.MAX_BATCH["build"],
-                                                        index.reserved, lo, hi, head) if build_units else []
+        # A non-owner keeper lists at exactly the target backing (edge/relistEdgeFor), so there is no
+        # identifier search: builds repeat the pack's desired backing, each relist takes its own target.
+        # Listings may share a backing; the signed-call preflight authenticates economics and payment.
+        state.build_proposals = [state.backing] * policy.MAX_BATCH["build"] if build_units else []
         chosen = []
         state.relistable_idle = 0
         for pack_id, value in idle_candidates:
             state.relistable_idle += 1
-            units = value // policy.UNIT
             _, target, ok = lines(prospective(vault, "relistEdgeFor(uint256)(uint256,uint256,bool)", pack_id))
             if ok != "true":
                 break
-            lo, hi = proposal_limits(state, value, fee, discount, cap, units=units, retirement_shapes=num(at(vault,"inventoryShapeCount(uint256)(uint256)",pack_id)))
-            proposal = policy.propose_backings(num(target), reserved + len(chosen), 1,
-                                               lambda b: b in chosen or index.reserved(b), lo, hi, head)
-            if not proposal:
-                break
-            # Authenticate only bounded proposed amounts; another keeper may have won since
-            # indexing. The final preflight also refreshes economics, witness and uniqueness.
-            if num(prospective(vault, "idForBacking(uint256)(uint256)", proposal[0])):
-                break
-            chosen += proposal
+            chosen.append(num(target))
         state.backing_proposals = chosen
     if block_hash(head) != header["hash"]:
         raise txm.StaleContext("pinned state block was reorganized; retry snapshot")
@@ -543,7 +524,7 @@ def manager_exit_steps(state, sender, maintenance):
         raise ValueError('caller-funded manager exit requires its current owner')
     if not state.winding_down:
         return [('setExiting', True)]
-    if not (state.open_positions or state.idle_packs or state.recovery_packs or state.pending_receipts):
+    if not (state.open_positions or state.idle_packs or state.recovery_packs):
         if state.fee_credit:
             return [('harvest', [])]
         return [('withdraw', owner, state.free)] if state.free else []

@@ -1,4 +1,4 @@
-"""Reconstructible PackVault event index. Onchain cursor and receipt checks remain authoritative.
+"""Reconstructible PackVault event index. The onchain cursor and FWA records remain authoritative.
 
 Each committed range ends at a saved canonical block hash. Reorg repair rolls back whole
 ranges and replays the retained event journal; ordinary ingestion applies only new events.
@@ -21,8 +21,7 @@ EVENTS = {
                         ("state", "uint8", False)],
     "InventoryUpdated": [("packId", "uint256", True), ("value", "uint256", False)],
     "RecoveryUpdated": [("packId", "uint256", True), ("value", "uint256", False), ("unsealed", "bool", False)],
-    "CashReceipt": [("listingId", "uint256", True), ("outcome", "uint8", False), ("amount", "uint256", False)],
-    "ReceiptConsumed": [("listingId", "uint256", True)],
+    "Picked": [("listingId", "uint256", True), ("kept", "bool", False)],
     "JournalProgress": [("cursor", "uint64", False), ("processed", "uint256", False), ("own", "uint256", False)],
 }
 ALLOCATION_TOPIC = "0x" + keccak(text="NFTAllocated(uint256,uint256,address,address,uint256,uint256)").hex()
@@ -98,14 +97,12 @@ class EventIndex:
             CREATE INDEX IF NOT EXISTS positions_state_debt ON positions(state,debt,id);
             CREATE INDEX IF NOT EXISTS positions_state_id ON positions(state,id);
             CREATE INDEX IF NOT EXISTS positions_allocation ON positions(state,allocated_at,id);
-            CREATE INDEX IF NOT EXISTS positions_backing ON positions(backing);
             CREATE TABLE IF NOT EXISTS inventory (
                 pack_id TEXT PRIMARY KEY, value TEXT NOT NULL, block INTEGER NOT NULL, log_index INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS inventory_order ON inventory(block DESC,log_index DESC);
             CREATE TABLE IF NOT EXISTS recovery (
                 pack_id TEXT PRIMARY KEY, value TEXT NOT NULL, unsealed INTEGER NOT NULL,
                 block INTEGER NOT NULL, log_index INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, outcome INTEGER NOT NULL, amount TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS allocations (block INTEGER NOT NULL, log_index INTEGER NOT NULL,
                 timestamp INTEGER NOT NULL, PRIMARY KEY(block,log_index));
             CREATE INDEX IF NOT EXISTS allocations_time ON allocations(timestamp);
@@ -202,7 +199,6 @@ class EventIndex:
             self.db.execute("DELETE FROM positions")
             self.db.execute("DELETE FROM inventory")
             self.db.execute("DELETE FROM recovery")
-            self.db.execute("DELETE FROM receipts")
             self.db.execute("DELETE FROM allocations")
             self.db.execute("DELETE FROM selected")
             self.db.execute("DELETE FROM returned")
@@ -286,11 +282,10 @@ class EventIndex:
             else:
                 self.db.execute("INSERT OR REPLACE INTO recovery VALUES (?,?,?,?,?)",
                                 (str(a["packId"]), str(a["value"]), int(a["unsealed"]), block, log_index))
-        elif event == "CashReceipt":
-            self.db.execute("INSERT OR REPLACE INTO receipts VALUES (?,?,?)",
-                            (str(a["listingId"]), a["outcome"], str(a["amount"])))
-        elif event == "ReceiptConsumed":
-            self.db.execute("DELETE FROM receipts WHERE id=?", (str(a["listingId"]),))
+        elif event == "Picked":
+            # Settlement's authoritative keep/bid record. The position's own PositionUpdated(state=0)
+            # retires it from every candidate table, so no projection beyond the retained journal.
+            pass
         elif event == "JournalProgress":
             self.set_meta("cursor", a["cursor"])
         elif event == "NFTAllocated":
@@ -308,21 +303,15 @@ class EventIndex:
         due = [int(r[0]) for r in self.db.execute(
             "SELECT id FROM returned WHERE ready=1 ORDER BY block,log_index LIMIT ?",
             (terminal_limit,))]
-        for r in self.db.execute("SELECT id FROM receipts LIMIT ?", (terminal_limit,)):
-            if len(due) >= terminal_limit:
-                break
-            if int(r[0]) not in due:
-                due.append(int(r[0]))
         due += [int(r[0]) for r in self.db.execute("SELECT id FROM selected ORDER BY block,log_index LIMIT ?", (terminal_limit,))]
         due += [int(r[0]) for r in self.db.execute(
             "SELECT id FROM positions WHERE state=2 AND allocated_at<=? ORDER BY allocated_at,id LIMIT ?",
             (now - settlement_window if now is not None else 2**63 - 1, terminal_limit))]
         # Booked-Allocated positions still inside the settlement window are status-checked each pass,
         # rotating and bounded: keeper.py reads each one's live FWA status, so an early keep or kick
-        # whose payment FWA force-sent by SELFDESTRUCT (the account's receive reverted, no CashReceipt
-        # event, pendingReceipts()==0) is still synced promptly instead of waiting for expiry.
-        # Discovery never depends on CashReceipt. The complement of the expiry query above, so an
-        # unexpired allocation inside the window cannot hide a terminal outcome at FWA.
+        # (receive() just accepts the ETH; the outcome is read from FWA's record and pack custody) is
+        # synced promptly instead of waiting for expiry. The complement of the expiry query above, so
+        # an unexpired allocation inside the window cannot hide a terminal outcome at FWA.
         if now is not None:
             inside, after = now - settlement_window, self.meta("alloc_after", "")
             rows = self.db.execute(
@@ -368,12 +357,6 @@ class EventIndex:
     def position(self, id_):
         row = self.db.execute("SELECT * FROM positions WHERE id=?", (str(id_),)).fetchone()
         return dict(row) if row else None
-
-    def reserved(self, backing):
-        return self.db.execute("SELECT 1 FROM positions WHERE backing=? AND state IN (1,2) LIMIT 1", (str(backing),)).fetchone() is not None
-
-    def open_backings(self):
-        return [int(r[0]) for r in self.db.execute("SELECT backing FROM positions WHERE state IN (1,2)")]
 
     def idle(self, limit):
         return [(int(r["pack_id"]), int(r["value"])) for r in self.db.execute(

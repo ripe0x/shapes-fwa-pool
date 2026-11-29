@@ -381,7 +381,9 @@ def main():
         assert rpc('evm_revert',returned);returned=rpc('evm_snapshot');prime(200_000_000,150_000_000);set_fee(500_000_000_000_000);set_reuse()
         branch='matrix-build-preparation'
         for start in (0,4):
-            proposals=[21*10**16+10000*(i+1) for i in range(start,start+4)]
+            # A keeper build lists every pack at exactly edge()'s desired backing; they may share it.
+            target=read(manager,'edge(uint256)',['uint256'],[3],returns=('uint256','uint256','bool'))[1]
+            proposals=[target]*4
             creator=number(SHAPES,'pendingFees()');supply=number(SHAPES,'totalSupply()')
             paid('build(uint256,uint256[],uint256,bytes32)',['uint256','uint256[]','uint256','bytes32'],[3,proposals,0,config()],2,'build',4)
             assert number(SHAPES,'pendingFees()')-creator==12*500_000_000_000_000 and number(SHAPES,'totalSupply()')-supply==12
@@ -409,13 +411,16 @@ def main():
             idle=number(manager,'idlePackCount()');cash=int(rpc('eth_getBalance',manager,'latest'),16)
             for ident in ids[:count]:send(fwa_admin,FWA,'kickListing(uint256)',['uint256'],[ident],'kickListing')
             assert int(rpc('eth_getBalance',manager,'latest'),16)-cash==sum(21*10**16+10000*(i+1) for i in range(count))
-            assert number(manager,'pendingReceipts()')==count
+            # A kick refund arrives through receive() with no cash event; the sync classifies it from
+            # FWA's WITHDRAWN record and pack custody (the Picked event), not a pending receipt.
             sample=paid(sync_sig,sync_types,[ids[:count],0,0,config()],2,'syncKicked',count)
             assert number(manager,'openListingCount()')==8-count and number(manager,'idlePackCount()')==idle+count
-            assert number(manager,'pendingReceipts()')==0
             send(fwa_admin,FWA,'setOracleExemptCollection(address,bool)',['address','bool'],[PACKS,True],'setOracleExempt')
             supply=number(SHAPES,'totalSupply()');creator=number(SHAPES,'pendingFees()');cash=int(rpc('eth_getBalance',manager,'latest'),16)
-            proposals=[21*10**16+10000*(100+i) for i in range(count)]
+            # A keeper lists each returned pack at exactly its relistEdgeFor target (popped top-first).
+            idle_now=number(manager,'idlePackCount()')
+            relist_ids=[number(manager,'idlePackAt(uint256)',['uint256'],[idle_now-1-i]) for i in range(count)]
+            proposals=[read(manager,'relistEdgeFor(uint256)',['uint256'],[pid],returns=('uint256','uint256','bool'))[1] for pid in relist_ids]
             sample=paid('list(uint256[],uint256,bytes32)',['uint256[]','uint256','bytes32'],[proposals,0,config()],1,'list',count)
             assert number(manager,'openListingCount()')==8 and number(manager,'idlePackCount()')==idle
             assert number(SHAPES,'totalSupply()')==supply and number(SHAPES,'pendingFees()')==creator

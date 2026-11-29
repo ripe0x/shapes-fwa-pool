@@ -30,7 +30,7 @@ library ScanLib {
                 uint256 id = b.open[i];
                 if (b.positions[id].state != VaultLib.ACTIVE) continue;
                 ++reads;
-                if (IFWAView(address(f)).listings(id).status != LISTING_ACTIVE) revert VaultLib.PendingReceipts();
+                if (IFWAView(address(f)).listings(id).status != LISTING_ACTIVE) revert VaultLib.StaleAllocation();
             }
         }
         if (b.allocatedValue == 0) return (entries, reads);
@@ -46,7 +46,7 @@ library ScanLib {
             // A bid pays nothing and returns the pack: the booked position already counts it.
             if (status == LISTING_ALLOCATED || (status == LISTING_SETTLED
                 && (VaultLib.owns(packs, b.positions[id].packId) || f.stuckNFTRecipient(id) == address(this)))) continue;
-            revert VaultLib.PendingReceipts();
+            revert VaultLib.StaleAllocation();
         }
     }
 

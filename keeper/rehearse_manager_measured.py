@@ -242,7 +242,7 @@ def main():
 
     def state(account):
         return dict(cash=int(rpc('eth_getBalance',account,'latest'),16),credit=number(FWA,'feeCredit(address)',['address'],[account]),
-            **{n:number(account,n+'()') for n in ('openListingCount','idlePackCount','recoveryPackCount','pendingReceipts')})
+            **{n:number(account,n+'()') for n in ('openListingCount','idlePackCount','recoveryPackCount')})
 
     def drain_queue():
         # Advance only actual request deadlines, then the clock window in one block.
@@ -342,8 +342,8 @@ def main():
             report['setupRecoveredWithoutResubmission']=h
             save()
         # Canonical backing for the current config (backingRatioBps, live fee): the account owns the
-        # ratio, so every list/build proposal must equal preview().backing within one BPS. Batches use
-        # +i*BPS offsets for the per-listing uniqueness the contract requires.
+        # ratio, so a non-owner keeper lists at exactly preview().backing. Backings are no longer
+        # unique, so a batch simply repeats that target for every pack.
         backing=read(factory,f'preview({PARAMS_T})',[PARAMS_T],[params_values(settings)],
             ('uint256','uint256','uint256','uint256','uint256','bytes32'))[2]
         report['desiredBackingWei']=backing;save()
@@ -417,7 +417,7 @@ def main():
             assert number(SHAPES,'pendingFees()')-before_fees==3*number(SHAPES,'mintFee()')
             assert rpc('evm_revert',opening)
             for offset in (0,4):
-                proposals=[backing+i*10000 for i in range(offset,offset+4)]
+                proposals=[backing]*4
                 send(keeper,target,'build(uint256,uint256[],uint256,bytes32)',['uint256','uint256[]','uint256','bytes32'],[3,proposals,0,config(target)],operation='build',paid=True,count=4)
             ids=[number(target,'openListingAt(uint256)',['uint256'],[i]) for i in range(8)]
             send(owner,target,'setExiting(bool)',['bool'],[True])
@@ -429,7 +429,7 @@ def main():
             idle=rpc('evm_snapshot')
             for count in (1,3,8):
                 assert rpc('evm_revert',idle);idle=rpc('evm_snapshot')
-                proposals=[backing+i*10000 for i in range(count)]
+                proposals=[backing]*count
                 send(keeper,target,'list(uint256[],uint256,bytes32)',['uint256[]','uint256','bytes32'],[proposals,0,config(target)],operation='list',paid=True,count=count)
                 selected=[number(target,'openListingAt(uint256)',['uint256'],[i]) for i in range(count)]
                 send(owner,target,'setExiting(bool)',['bool'],[True])
@@ -465,8 +465,8 @@ def write_profile(report):
     # owner recoverUnlist/recoverLiquidate. The superseded multi-packet set is kept on disk as
     # history but dropped here (see docs/receipts/manager-measured-verification.md for what that costs).
     paths=[OUT]
-    for name in ('manager-measured-sync-contexts-v4.json',
-                 'manager-measured-owner-exit-v4.json'):
+    for name in ('manager-measured-sync-contexts-v5.json',
+                 'manager-measured-owner-exit-v5.json'):
         path=ROOT/'docs/receipts'/name
         if path.exists():paths.append(path)
     if len(paths)<3:

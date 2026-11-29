@@ -35,7 +35,7 @@ def pos(id_, debt=0, state=1, backing=None, block=10, idx=0):
 
 def snapshot(index):
     return {t: [tuple(r) for r in index.db.execute(f"SELECT * FROM {t} ORDER BY 1")]
-            for t in ("positions", "inventory", "recovery", "receipts", "allocations", "selected", "returned")}
+            for t in ("positions", "inventory", "recovery", "allocations", "selected", "returned")}
 
 
 def projection_tests(directory):
@@ -57,26 +57,24 @@ def projection_tests(directory):
     else:
         raise AssertionError("cross-chain index reuse accepted")
     logs2 = [pos(2, state=2, block=11, idx=0),
-             event("CashReceipt", dict(listingId=2, outcome=1, amount=395 * 10**14), 11, 1),
              event("JournalProgress", dict(cursor=99, processed=4, own=1), 11, 2),
              event("InventoryUpdated", dict(packId=103, value=0), 11, 3),
              event("RecoveryUpdated", dict(packId=104, value=10**18, unsealed=False), 11, 4)]
     book.append(11, 11, "hash-11", logs2)
+    # The booked-Allocated listing (state 2) is surfaced by the allocated rotation; keeps need no receipt.
     assert book.candidates(1, 1) == ([1], [2]) and book.meta("cursor") == "99" and not book.idle(1)
     assert book.db.execute("SELECT value FROM recovery WHERE pack_id='104'").fetchone()[0] == str(10**18)
-    # Rollback and alternate replay restore the retained prefix, including a pending receipt.
+    # Rollback and alternate replay restore the retained prefix.
     book.rollback(10)
     assert snapshot(book) == before and book.meta("cursor") is None
     book.append(11, 11, "hash-11-other", logs2)
+    # Picked is the settlement's keep/bid record; it only lives in the retained journal, decoded here.
     book.append(12, 12, "hash-12", [pos(2, state=0, block=12, idx=0),
-                event("ReceiptConsumed", dict(listingId=2), 12, 1), pos(3, backing=4 * 10**16 + 20000, block=12, idx=2)])
+                event("Picked", dict(listingId=2, kept=True), 12, 1), pos(3, backing=4 * 10**16 + 20000, block=12, idx=2)])
     assert book.candidates(2, 2) == ([3, 1], [])
-    assert book.reserved(4 * 10**16 + 20000)
-    # Owed custody retains principal but its identifier is released by production.
-    tag = 4 * 10**16 + 20000
-    assert book.reserved(tag)
-    book.append(13, 13, "hash-13", [pos(3, state=3, backing=tag, block=13, idx=0)])
-    assert not book.reserved(tag)
+    assert book.db.execute("SELECT event FROM events WHERE block=12 AND log_index=1").fetchone()[0] == "Picked"
+    # Listings may share a backing now; the index keeps no backing uniqueness lookup.
+    book.append(13, 13, "hash-13", [pos(3, state=3, backing=4 * 10**16 + 20000, block=13, idx=0)])
     assert book.position(3)["state"] == 3
     # Duplicate log keys roll the complete range back instead of partly projecting it.
     before = snapshot(book)
@@ -164,7 +162,7 @@ def discovery_tests(directory, canonical_check=False):
         book.db.commit()
         assert id_ not in book.candidates(16, 16)[1], "legacy oldest-allocation query misses the returned pack"
         financial = {t: [tuple(r) for r in book.db.execute(f"SELECT * FROM {t} ORDER BY 1")]
-                     for t in ("positions", "inventory", "recovery", "receipts", "allocations")}
+                     for t in ("positions", "inventory", "recovery", "allocations")}
         book.close()
         # Upgrade leaves the ordinary prefix and every financial projection intact.
         book = I.EventIndex(directory / f"discovery-{number}.sqlite", 1, vault.upper(), start)
@@ -195,7 +193,6 @@ def discovery_tests(directory, canonical_check=False):
         else:
             assert decoded["args"]["ethPayout"] == 39_682_500_000_000_000
             assert decoded["args"]["tokenOut"] == 5_219_964_958_490_271_949_378
-        assert not book.db.execute("SELECT * FROM receipts").fetchall(), "a returned bid is not a vault cash receipt"
         assert I.decode_log(dict(bid, address=vault), vault) is None
         assert I.decode_log(bid, VAULT) is None
         try:
@@ -303,18 +300,16 @@ def alloc_event(id_, at, block, idx):
 
 
 def receipt_recovery_tests(directory):
-    """A booked-Allocated position kept (or kicked) early, where FWA force-sent the payment by
-    SELFDESTRUCT so the account's receive reverted (no CashReceipt event, pendingReceipts()==0), is
-    surfaced for a live status check INSIDE the settlement window. The keeper then reads its FWA
-    status and syncs it promptly instead of waiting for expiry; discovery never depends on CashReceipt.
+    """A booked-Allocated position kept (or kicked) early is surfaced for a live status check INSIDE
+    the settlement window. receive() just accepts FWA's pushed ETH, so there is no cash event at all;
+    the keeper reads the listing's FWA status and syncs it promptly instead of waiting for expiry.
     """
     T, W = 1_000_000, 100
-    # One booked-Allocated position inside the window, with no CashReceipt at all.
+    # One booked-Allocated position inside the window; the keep/kick leaves no vault cash event.
     book = I.EventIndex(directory / "recovery-one.sqlite", 1, VAULT, 10)
     book.append(10, 10, "hash-10", [alloc_event(1, T, 10, 0)])
-    assert not book.db.execute("SELECT * FROM receipts").fetchall()
     # Inside the window (allocated_at > now - window) the expiry query excludes it; the status-check
-    # set surfaces it, so a terminal outcome at FWA with no receipt is still found.
+    # set surfaces it, so a terminal outcome at FWA is still found without any cash event.
     assert book.candidates(16, 16, now=T + 10, settlement_window=W)[1] == [1]
     # now unknown keeps the legacy semantics: the inside-window status check does not run.
     assert book.candidates(16, 16)[1] == [1]  # via the unbounded expiry path only
@@ -348,7 +343,7 @@ def receipt_recovery_tests(directory):
         seen |= set(book.candidates(1, 1, now=T + 10, settlement_window=W)[1])
     assert seen == {9, 10, 100}, seen
     book.close()
-    print("receipt recovery: booked-Allocated kept/kicked early (no CashReceipt) surfaced inside the "
+    print("receipt recovery: booked-Allocated kept/kicked early (no cash event) surfaced inside the "
           "settlement window, rotating across passes, no double count, cleared on reorg: pass")
 
 
@@ -408,16 +403,18 @@ def exposure_tests(directory):
     """Every open position counts toward selection-weight exposure, past the old 512 read cap;
     settlement and a reorg move the count with the book, and a restart keeps it."""
     path = directory / "exposure.sqlite"
+    open_count = lambda b: b.db.execute("SELECT count(*) FROM positions WHERE state IN (1,2)").fetchone()[0]
     book = I.EventIndex(path, 1, VAULT, 1)
+    # Listings may share a backing; every open position still counts toward exposure.
     book.append(1, 1, "e-1", [pos(i, backing=4 * 10**16, block=1, idx=i) for i in range(600)])
     book.append(2, 2, "e-2", [pos(i, state=2, backing=4 * 10**16, block=2, idx=i) for i in range(10)] +
                 [pos(i, state=0, block=2, idx=10 + i) for i in range(10, 20)])
-    assert len(book.open_backings()) == 590  # 580 Active + 10 Allocated; 10 settled drop out
+    assert open_count(book) == 590  # 580 Active + 10 Allocated; 10 settled drop out
     book.rollback(1)
-    assert len(book.open_backings()) == 600
+    assert open_count(book) == 600
     book.close()
     book = I.EventIndex(path, 1, VAULT, 1)
-    assert book.open_backings() == [4 * 10**16] * 600
+    assert open_count(book) == 600
     book.close()
     print("keeper exposure: 600 open positions counted from the index; settlement, reorg, restart: pass")
 

@@ -161,7 +161,6 @@ library VaultLib {
         bool ok;
     }
 
-    struct Receipt { uint128 amount; uint16 feeBps; uint8 kind; bool initialized; }
 
     /// @dev Inventory indexes and all financial totals share this single authoritative book.
     struct Book {
@@ -189,12 +188,7 @@ library VaultLib {
         mapping(uint256 => bool) recoveryUnsealed;
         mapping(uint256 => uint256) idleQuote;
         uint256 idleFunding;
-        mapping(uint256 => uint256) idForBacking;
-        mapping(uint256 => Receipt) receipts;
-        uint256 pendingPlusOne;
-        uint256 reservedCount;
         uint64 acquisitionCursor;
-        bool controlled;
     }
 
     event KeeperWorkMeasured(uint256 measuredGas, uint256 gasAllowance, uint256 gasPrice, uint256 workUnits, bool essential);
@@ -202,8 +196,8 @@ library VaultLib {
     event InventoryUpdated(uint256 indexed packId, uint256 value);
     event PrimaryMinted(uint256 packs, uint256 shapes, uint256 principal, uint256 mintFees);
     event RecoveryUpdated(uint256 indexed packId, uint256 value, bool unsealed);
-    event CashReceipt(uint256 indexed listingId, uint8 outcome, uint256 amount);
-    event ReceiptConsumed(uint256 indexed listingId);
+    /// @dev A selection resolved at FWA: kept (the purchaser took the pack, B (1 - s) paid) or bid (pack back).
+    event Picked(uint256 indexed listingId, bool kept);
     event JournalProgress(uint64 cursor, uint256 processed, uint256 own);
 
     error Duplicate();
@@ -216,7 +210,7 @@ library VaultLib {
     error InvalidListing();
     error InvalidJournal();
     error CatchUpFirst();
-    error PendingReceipts();
+    error StaleAllocation();
     error InvalidBacking();
     error BadBatch();
     error UnusedPaidInput();
@@ -690,8 +684,6 @@ library VaultLib {
     function admit(Book storage b, IFWAV2 f, IShapePacks packs, uint256 packId, uint256 backing)
         public returns (uint256 id)
     {
-        // Backing identifies this listing's cash receipt: two open listings may never share it.
-        if (b.idForBacking[backing] != 0) revert Duplicate();
         _rebaseUnexposed(b, f);
         uint256 active = f.activeListingCount();
         // FWA's private staging FIFO may activate foreign listings during admission.
@@ -704,21 +696,7 @@ library VaultLib {
         IFWAView.Listing memory l = listing(f, id);
         if (l.status != LISTING_ACTIVE || f.activeListingCount() != active + 1 || f.fwairListing(id)) revert InvalidListing();
         _validate(l, packs, packId, backing);
-        b.receipts[id].initialized = true;
-        b.idForBacking[backing] = id;
-        ++b.reservedCount;
         list(b, id, packId, backing, l.feeDebt);
-    }
-
-    function release(Book storage b, uint256 id, uint256 backing) private {
-        if (b.idForBacking[backing] != id) revert InvalidListing();
-        delete b.idForBacking[backing];
-        --b.reservedCount;
-        if (b.receipts[id].kind != 0) {
-            --b.pendingPlusOne;
-            emit ReceiptConsumed(id);
-        }
-        delete b.receipts[id];
     }
 
     function syncChanges(Params storage p, Budget storage budget, Book storage b, IFWAV2 f, IShapePacks packs,
@@ -756,7 +734,7 @@ library VaultLib {
     {
         if (ids.length > MAX_TERMINALS) revert BadBatch();
         Work memory work;
-        // No outstanding custody, identifiers or receipts means an unseen selection cannot be ours.
+        // No outstanding custody means an unseen selection cannot be ours.
         bool unexposed = _unexposed(b);
         bool rebased;
         if (unexposed) {
@@ -815,7 +793,7 @@ library VaultLib {
         uint256 combined = quote(p, gasQ + p.gasSchedule.credit, units, false);
         if (credit != 0 && combined <= routine && (combined - cost) * BPS <= credit * p.keeperShareBps
             && (!distributionTail || _distributionTail(p, b, f, witnessId, gasQ + p.gasSchedule.credit))) {
-            _withdrawCredit(b, f);
+            _withdrawCredit(f);
             gasQ += p.gasSchedule.credit;
             cost = combined;
             credit = 0;
@@ -846,7 +824,7 @@ library VaultLib {
             assembly ("memory-safe") { mstore(claims, count) }
             uint256 before = address(this).balance;
             if (!_claimFees(b, f, claims)) return (gasQ, 0);
-            if (credit != 0) _withdrawCredit(b, f);
+            if (credit != 0) _withdrawCredit(f);
             uint256 received = address(this).balance - before;
             if (ISyncVault(address(this)).keeperCash() < combined || (combined - cost) * BPS > received * p.keeperShareBps) revert Payment();
             return (fundedGas, claimed);
@@ -861,8 +839,7 @@ library VaultLib {
     }
 
     function _unexposed(Book storage b) private view returns (bool) {
-        return b.open.length == 0 && b.reservedCount == 0 && b.activeCount == 0
-            && b.activeBacking == 0 && b.allocatedValue == 0 && b.pendingPlusOne == 1;
+        return b.open.length == 0 && b.activeCount == 0 && b.activeBacking == 0 && b.allocatedValue == 0;
     }
 
     function _rebaseUnexposed(Book storage b, IFWAV2 f) private returns (bool advanced) {
@@ -920,35 +897,35 @@ library VaultLib {
         }
         if (l.status == LISTING_ALLOCATED) {
             if (p.state != ALLOCATED || block.timestamp < uint256(l.allocatedAt) + f.settlementWindow()) return false;
-            // Expiry resolution must still identify its genuine keep payment.
             if (p.backing * (BPS - f.ownerSettlementFeeBps()) / BPS >= p.value) f.depositorReclaimBacking(id);
             else f.depositorReclaimNFT(id);
             l = listing(f, id);
         }
         if (l.status == LISTING_ACTIVE) return false;
         // FWA changes a listing's status and pays its depositor in the same transaction
-        // (forceSafeTransferETH, which force-sends when receive() fails), so FWA's record alone
-        // proves the outcome and its cash. The receipt only gates checkpoints until this sync;
-        // a payment whose receipt was never recorded resolves here the same way.
+        // (forceSafeTransferETH), so FWA's record and pack custody alone prove the outcome; the
+        // cash is already in the balance.
         bool owned = owns(packs, p.packId);
         bool returned = owned || f.stuckNFTRecipient(id) == address(this);
         if (l.status == LISTING_SETTLED) {
             if (p.state == ACTIVE) return false;
             if (p.state != ALLOCATED) revert InvalidListing();
             // Keep, relist, expiry or default: B (1 - s) paid, the pack went to the purchaser.
-            // A bid returns the pack to the depositor (or owes it) and pays nothing. A kept pack
-            // that came back (a gift, perhaps with extra Shapes) joins inventory at its actual value.
-            if (b.receipts[id].kind == 1 || !returned) {
-                release(b, id, p.backing);
+            // A bid returns the same pack unchanged and pays nothing. A pack back here at a different
+            // value was kept and sent back as a gift (perhaps with extra Shapes): it joins inventory at
+            // its actual value. One sent back unchanged books as a bid; its B (1 - s) is in the balance.
+            uint256 actual = owned ? packs.valueOf(p.packId) : p.value;
+            bool kept = !returned || actual != p.value;
+            emit Picked(id, kept);
+            if (kept) {
                 keep(b, id);
-                if (owned) addInventory(b, p.packId, packs.valueOf(p.packId));
+                if (owned) addInventory(b, p.packId, actual);
                 return true;
             }
         } else if (l.status == LISTING_WITHDRAWN) {
             // Only a kick withdraws a listing outside this account's own calls: B refunded, pack returned.
             if (p.state != ACTIVE || !returned) revert InvalidListing();
         } else return false;
-        release(b, id, p.backing);
         returnPack(b, id, owned);
         return true;
     }
@@ -956,12 +933,9 @@ library VaultLib {
     function withdraw(Book storage b, IFWAV2 f, IShapePacks packs, uint256 id) external {
         Position memory p = b.positions[id];
         if (p.state != ACTIVE) revert WrongState();
-        b.controlled = true;
         f.withdrawListing(id);
-        b.controlled = false;
         bool owned = owns(packs, p.packId);
         if (!owned && f.stuckNFTRecipient(id) != address(this)) revert InvalidListing();
-        release(b, id, p.backing);
         returnPack(b, id, owned);
     }
 
@@ -971,7 +945,7 @@ library VaultLib {
             if (i != 0 && ids[i] <= ids[i - 1]) revert BadBatch();
         }
         _claimFees(b, f, ids);
-        if (f.feeCredit(address(this)) != 0) _withdrawCredit(b, f);
+        if (f.feeCredit(address(this)) != 0) _withdrawCredit(f);
     }
 
     function claimFundingFees(Book storage b, IFWAV2 f, uint256[] memory ids) external returns (bool) {
@@ -979,7 +953,6 @@ library VaultLib {
     }
 
     function _claimFees(Book storage b, IFWAV2 f, uint256[] memory ids) private returns (bool claimed) {
-        b.controlled = true;
         if (ids.length != 0) {
             try f.claimListingFees(ids) {
                 for (uint256 i; i < ids.length; ++i) {
@@ -989,19 +962,16 @@ library VaultLib {
                 claimed = true;
             } catch {}
         }
-        b.controlled = false;
     }
 
-    function harvestCredit(Book storage b, IFWAV2 f) external {
-        if (f.feeCredit(address(this)) != 0) _withdrawCredit(b, f);
+    function harvestCredit(IFWAV2 f) external {
+        if (f.feeCredit(address(this)) != 0) _withdrawCredit(f);
     }
 
-    function withdrawCredit(Book storage b, IFWAV2 f) external { _withdrawCredit(b, f); }
+    function withdrawCredit(IFWAV2 f) external { _withdrawCredit(f); }
 
-    function _withdrawCredit(Book storage b, IFWAV2 f) private {
-        b.controlled = true;
+    function _withdrawCredit(IFWAV2 f) private {
         f.withdrawEarnings();
-        b.controlled = false;
     }
 
     function accountedNav(Params storage p, Book storage b, IFWAV2 f, IShapePacks packs, uint256 freeEth, uint256 witnessId)
@@ -1022,7 +992,6 @@ library VaultLib {
         private view returns (uint256, uint256 gasQ)
     {
         if (b.acquisitionCursor != f.nextSequenceToProcess()) revert CatchUpFirst();
-        if (b.pendingPlusOne != 1) revert PendingReceipts();
         (uint256 entries, uint256 reads) = ScanLib.requireAllocatedCurrent(b, f, packs);
         gasQ = p.gasSchedule.checkpoint + entries * p.gasSchedule.allocationEntry + reads * p.gasSchedule.allocationRead;
         uint256 pending;
@@ -1036,19 +1005,18 @@ library VaultLib {
         return (nav(b, freeEth, f.feeCredit(address(this)), witnessId, pending), gasQ);
     }
 
-    function validateBacking(Params storage p, Book storage b, IFWAV2 f, address packs,
-        uint256 units, uint256 backing, uint256 mintFee, bool newlyBuilt, uint256 retiredShapes) public view
+    function validateBacking(Params storage p, IFWAV2 f, address packs, uint256 units, uint256 backing,
+        uint256 mintFee, bool newlyBuilt, uint256 retiredShapes, bool ownerChoice) public view
     {
-        _validateBacking(p, b, _backingTerms(p, f, packs, units, mintFee, retiredShapes), backing, newlyBuilt);
+        _validateBacking(_backingTerms(p, f, packs, units, mintFee, retiredShapes), backing, newlyBuilt, ownerChoice);
     }
 
-    function _validateBacking(Params storage p, Book storage b, BackingTerms memory t,
-        uint256 backing, bool newlyBuilt) private view
+    /// @dev Anyone else lists at exactly the configured backing; the owner may choose any backing
+    ///      between the keep floor and FWA's cap. Listings may share a backing amount.
+    function _validateBacking(BackingTerms memory t, uint256 backing, bool newlyBuilt, bool ownerChoice) private pure
     {
-        if (!t.ok || backing == 0 || backing > type(uint128).max || backing % BPS != 0
-            || b.idForBacking[backing] != 0) revert InvalidBacking();
-        uint256 delta = backing > t.desired ? backing - t.desired : t.desired - backing;
-        if (delta > (b.reservedCount + 1) * BPS) revert InvalidBacking();
+        if (!t.ok || backing == 0 || backing > type(uint128).max) revert InvalidBacking();
+        if (!ownerChoice && backing != t.desired) revert InvalidBacking();
         if (backing < t.floor || (t.cap != type(uint256).max && backing > t.cap)
             || !_profitable(t, backing, newlyBuilt)) revert InvalidBacking();
     }
@@ -1057,7 +1025,7 @@ library VaultLib {
     ///         Shape, no split) and list each at its validated backing proposal. `available` is the
     ///         account's spendable ETH; idle packs keep their reserved backing (`idleFunding`).
     function buildAndList(Params storage p, Book storage b, IFWAV2 f, IShapePacks packs, IShapes shapes,
-        uint256 units, uint256[] calldata backingProposals, uint256 available) external
+        uint256 units, uint256[] calldata backingProposals, uint256 available, bool ownerChoice) external
     {
         uint256 count = backingProposals.length;
         if (shapes.mintFee() > p.acceptedMintFee) revert MintFeeNotAccepted();
@@ -1073,8 +1041,7 @@ library VaultLib {
         if (available < need + compensation) revert InsufficientBacking();
         uint256[] memory none = new uint256[](0);
         for (uint256 i; i < count; ++i) {
-            // Validated one at a time, as in `list`: each admission widens the identifier interval.
-            _validateBacking(p, b, terms, backingProposals[i], true);
+            _validateBacking(terms, backingProposals[i], true, ownerChoice);
             uint256 packId = packs.createPack{value: price}(none, counts);
             // ShapePacks records exactly the minted backing; a different value is not our pack.
             if (packs.valueOf(packId) != units * UNIT) revert MissingInventory();

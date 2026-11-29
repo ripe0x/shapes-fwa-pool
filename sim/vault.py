@@ -124,7 +124,6 @@ class Vault:
     fee_credit: int = 0
     acquisition_cursor: int = 0
     completed_prefix: int = 0
-    receipts: dict = field(default_factory=dict)  # payment-time identity, kind, amount and fee
     recovery_packs: list = field(default_factory=list)  # exact remaining backing in oversized gifts
     routine_budget: int = 10**30
     routine_cap: int = 10**30
@@ -204,8 +203,6 @@ class Vault:
                 or not (self.pack_units_mask >> units) & 1 or len(proposals) != count):
             raise RuntimeError("BadBatch")
         n = shape_count(units)
-        if len(set(proposals)) != count or any(p.backing in proposals and p.state != OWED for p in self.positions.values()):
-            raise RuntimeError('Duplicate')
         price = units * UNIT + n * mint_fee  # createPack cost: the pack's face value plus mint fees
         if self.idle() < count * price + sum(proposals):
             raise RuntimeError("InsufficientBacking")
@@ -217,7 +214,7 @@ class Vault:
             self.idle_packs.append(units * UNIT)
             self.idle_shapes.append(n)
             self.idle_quotes.append(0)
-            # Admission lists the pack at once (each widens the identifier interval, as on chain).
+            # Admission lists the pack at once; listings may share a backing amount.
             self.list(listing_id, backing, fee_debt=fee_debt)
 
     def _debt_count(self, debt, change):
@@ -316,7 +313,7 @@ class Vault:
 
     def advance_unexposed(self):
         """Owner-approved O(1) completeness proof; no journal payment is earned."""
-        if (self.positions or self.receipts or self.active_count or self.active_backing
+        if (self.positions or self.active_count or self.active_backing
                 or self.allocated_value or self.acquisition_cursor == self.completed_prefix):
             return False
         self.acquisition_cursor = self.completed_prefix
@@ -324,7 +321,7 @@ class Vault:
 
     def distribution_tail(self, cost, credit=0):
         """Conservative checkpoint proof after the largest routine sync payment."""
-        if (self.receipts or self.total_shares <= DEAD_SHARES or not self.distribution_bps
+        if (self.total_shares <= DEAD_SHARES or not self.distribution_bps
                 or self.pending_total or self.locked_shares):
             return False
         if self.allocation_head < len(self.allocation_queue):
@@ -436,12 +433,10 @@ class Vault:
         self.backing_lost += p.backing
 
     def kicked(self, listing_id):
-        """FWA kicked the listing (backing above a lowered cap): full backing and pack back."""
+        """FWA kicked the listing (backing above a lowered cap): full backing and pack back.
+        FWA force-sends the refund into receive(), which just accepts it; sync classifies the kick."""
         p = self.positions[listing_id]
         p.status, p.pack_owned, p.pending_fees = WITHDRAWN, True, 0
-        if listing_id in self.receipts:
-            raise RuntimeError("Duplicate")
-        self.receipts[listing_id] = (2, p.backing, 0)
         self.balance += p.backing
 
     def sync_owned(self, listing_id, owned=True):
@@ -459,7 +454,6 @@ class Vault:
             p.state = OWED
             return
         del self.positions[listing_id]
-        self.receipts.pop(listing_id, None)
         self.idle_value += p.value
         self.idle_packs.append(p.value)
         self.idle_shapes.append(p.shapes or shape_count(p.units))
@@ -478,21 +472,19 @@ class Vault:
         self.consume_keep(listing_id)
 
     def record_keep(self, listing_id, fee_bps):
+        """Purchaser kept the pack: FWA force-sends B (1 - s) into receive(), which just accepts it."""
         p = self.positions[listing_id]
-        if listing_id in self.receipts:
-            raise RuntimeError("Duplicate")
         amount = p.backing * (BPS - fee_bps) // BPS
-        self.receipts[listing_id] = (1, amount, fee_bps)
         self.balance += amount
         self.settlement_fees += p.backing - amount
         p.status = SETTLED
         p.pack_owned = False
 
     def consume_keep(self, listing_id):
+        """Sync classifies a keep from FWA's SETTLED record and the pack's absence (not returned)."""
         p = self.positions[listing_id]
-        if p.state != ALLOCATED or self.receipts.get(listing_id, (0,))[0] != 1:
+        if p.state != ALLOCATED or p.status != SETTLED or p.pack_owned:
             raise RuntimeError("InvalidListing")
-        del self.receipts[listing_id]
         del self.positions[listing_id]
         self.allocated_value -= p.value
         self.unresolved_keep_uplift -= p.unresolved_uplift
@@ -726,8 +718,6 @@ class Vault:
         self.advance_unexposed()
         if self.acquisition_cursor != self.completed_prefix:
             raise RuntimeError("CatchUpFirst")
-        if self.receipts:
-            raise RuntimeError("PendingReceipts")
         nav_pos, alloc, expired = self.nav_positions()
         if expired:
             raise RuntimeError("SyncFirst")

@@ -172,7 +172,7 @@ abstract contract ManagerCloseoutBase is MainRenewalBase {
         toOpen();
         vm.fee(0.15 gwei); vm.txGasPrice(0.2 gwei); this.assertGasEnvironment();
         _snapshot("exitWindow", "wait", 0, "{}");
-        if (account.acquisitionCursor() < FWA.nextSequenceToProcess() || account.pendingReceipts() != 0) {
+        if (account.acquisitionCursor() < FWA.nextSequenceToProcess()) {
             vm.prank(accountOwner); account.recover(new uint256[](0), 0);
             _snapshot("exitRecovered", "recover", 0, "{\"ids\":[]}");
         }

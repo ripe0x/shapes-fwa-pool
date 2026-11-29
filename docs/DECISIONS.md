@@ -1430,3 +1430,20 @@ I2: `preview` returned a hash without the implementation; it now returns `config
 I1 (app): the manager entry shows whenever a manager factory is configured, without a vault.
 Tests: `ForkManager.t.sol` `test_zeroDesignRefused`, `test_previewHashCreates`,
 `test_gasLimitDoesNotChangeMeasuredPay`.
+
+## D89. v2: plain backing, no payment matching, 10800 bps (owner A9.10)
+
+**Removed:** unique open backings, the 10,000-wei multiple and the proposal window, and the
+amount-based matching of FWA's pushed payments (`idForBacking`, `receipts`, `pendingPlusOne`,
+`reservedCount`, `controlled`, `StrategyLib.receipt`). After D84 the match fed only the closed
+vault's checkpoint gate; for a manager it gated nothing yet constrained every listing and forced
+an identifier search into the keeper. `receive()` accepts ETH; settlement reads FWA's record and
+pack custody and emits `Picked(listingId, kept)`. A pack back at a changed value was kept and
+gifted back and joins inventory at its actual value; one back unchanged books as a bid.
+**Backing:** non-owners list at exactly the configured target; a manager's owner may choose any
+backing between the keep floor and FWA's cap. Default 10800 bps (was 11053): FWA's verified source
+shares draw fees equally per listing and picks by inverse backing, so a pick earns about k·B in
+fees (bid +B(k-1), keep +B(k-s)-P-mint). At 11053 the 91.5% token bid paid the purchaser more than
+keeping a 0.03 ETH pack, steering picks to the lower-earning bid; at 10800 keeping beats both bids.
+**Vault:** the closed PackVault loses its receipt checkpoint gate and needs its own review before
+any deployment.

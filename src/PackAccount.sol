@@ -63,7 +63,6 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
         _initializeOwner(owner_);
         deploymentBlock = block.number;
         s.book.acquisitionCursor = fwa.nextSequenceToProcess();
-        s.book.pendingPlusOne = 1;
         ScanLib.initializeParams(s, p);
         packs.setApprovalForAll(address(fwa), true);
     }
@@ -85,6 +84,12 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
         return 0;
     }
 
+    /// @dev Whether this caller may choose any backing between the keep floor and FWA's cap.
+    ///      Everyone else lists at exactly the configured backing.
+    function _ownerChoice() internal view virtual returns (bool) {
+        return false;
+    }
+
     /// @dev ETH owed beyond free ETH and idle inventory: unlisting for it is essential.
     function _shortfall() internal view virtual returns (uint256) {
         return 0;
@@ -97,11 +102,9 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
 
     // ------------------------------------------------------------------ ETH and NFT intake
 
-    /// @notice FWA's pushed payments are matched to their listing (StrategyLib.receipt); any
-    ///         other ETH, and ETH forced in without a call, simply joins the balance.
-    receive() external payable virtual {
-        if (msg.sender == address(fwa)) StrategyLib.receipt(s.book, fwa, packs, msg.value);
-    }
+    /// @notice FWA's pushed payments, and any other ETH, join the balance; settlement reads FWA's
+    ///         own listing record. Must stay within FWA's 100,000 gas push stipend.
+    receive() external payable virtual {}
 
     /// @dev Only pack NFTs, the only NFTs the strategy creates or gets back from FWA.
     function onERC721Received(address, address, uint256, bytes calldata) external view returns (bytes4) {
@@ -135,7 +138,7 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
         _checkConfiguration(expected);
         if (design != 0 && (units > VaultLib.MAX_PACK_UNITS
             || s.book.recipeCounts[units] + backingProposals.length > (design >> (units * 8)) & 0xFF)) revert VaultLib.BadBatch();
-        return StrategyLib.build(s, fwa, packs, shapes, units, backingProposals, minPay, gasStart - gasleft());
+        return StrategyLib.build(s, fwa, packs, shapes, units, backingProposals, minPay, gasStart - gasleft(), _ownerChoice());
     }
 
     /// @notice Relist idle packs at bounded backing proposals, checked against live economics.
@@ -145,7 +148,7 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
 
     function _list(uint256[] calldata backingProposals, uint256 minPay, bytes32 expected, uint256 gasStart) private nonReentrant returns (uint256) {
         _checkConfiguration(expected);
-        return StrategyLib.list(s, fwa, packs, shapes, backingProposals, minPay, gasStart - gasleft());
+        return StrategyLib.list(s, fwa, packs, shapes, backingProposals, minPay, gasStart - gasleft(), _ownerChoice());
     }
 
     /// @notice Bounded journal or scan job, terminal resolutions and allocation cleanup.
@@ -289,10 +292,6 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
     function idleValueOf(uint256 id) external view returns (uint256) { return s.book.idleValueOf[id]; }
     function idleFunding() external view returns (uint256) { return s.book.idleFunding; }
     function acquisitionCursor() external view returns (uint64) { return s.book.acquisitionCursor; }
-    function pendingReceipts() external view returns (uint256) { return s.book.pendingPlusOne - 1; }
-    function reservedCount() external view returns (uint256) { return s.book.reservedCount; }
-    function idForBacking(uint256 backing) external view returns (uint256) { return s.book.idForBacking[backing]; }
-    function receipts(uint256 id) external view returns (VaultLib.Receipt memory) { return s.book.receipts[id]; }
     function debtCount(uint256 debt) external view returns (uint256) { return s.book.countByDebt[debt]; }
 
     function totals() external view returns (uint256 tracked, uint256 idle, uint256 backing, uint256 active,
@@ -314,7 +313,7 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
     }
 
     /// @notice Book value now: free ETH, tracked inventory, active backing, FWA fee credit and
-    ///         pending fees (exact, by witness). Reverts until the journal and receipts are current.
+    ///         pending fees (exact, by witness). Reverts until the journal is current.
     function accountedNav(uint256 witnessId) public view returns (uint256) {
         return VaultLib.accountedNav(s.params, s.book, fwa, packs, _free(), witnessId);
     }

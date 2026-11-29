@@ -322,12 +322,10 @@ contract ForkVaultAdversarialTest is ForkBase {
         bytes32 _expected13 = TestVaultOps.configurationHash(vault);
         vm.prank(alice);
         vault.deposit{value: gross}(_expected13);
-        assertEq(vault.pendingReceipts(), ids.length);
         bytes32 _expected14 = TestVaultOps.configurationHash(vault);
         vm.expectRevert();
         vault.checkpoint(0, 0, _expected14);
         TestVaultOps.sync(vault, ids, 0);
-        assertEq(vault.pendingReceipts(), 0);
         uint256 start = gasleft();
         bytes32 _expected15 = TestVaultOps.configurationHash(vault);
         vault.checkpoint(0, 0, _expected15);

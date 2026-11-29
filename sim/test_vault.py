@@ -233,23 +233,21 @@ class VaultAccountingTest(unittest.TestCase):
             v.prune(16)
             self.assert_book(v)
 
-    def test_receipt_precedes_selection_and_retains_payment_fee(self):
+    def test_keep_payment_is_classified_at_sync_and_retains_its_fee(self):
         v = self.vault()
         v.build([1], 3, 10**15, [363 * 10**14])
-        v.record_keep(1, 100)
-        v.settlement_fee_bps = 500
+        v.record_keep(1, 100)          # FWA force-sends B(1 - s); the fee is fixed at payment time
+        v.settlement_fee_bps = 500     # a later fee change cannot alter the recorded settlement fee
         v.deposit('holder', 10**17)
         v.completed_prefix = 2
         with self.assertRaisesRegex(RuntimeError, 'CatchUpFirst'):
             v.checkpoint()
-        v.process_journal([None, 1])
-        with self.assertRaisesRegex(RuntimeError, 'PendingReceipts'):
-            v.checkpoint()
-        v.consume_keep(1)
+        v.process_journal([None, 1])   # the journal selects the listing (ACTIVE -> ALLOCATED)
+        v.consume_keep(1)              # sync classifies the keep from FWA's record and pack custody
         v.prune(1)
         self.assertEqual(v.settlement_fees, 363 * 10**12)
         self.assert_book(v)
-        v.checkpoint()
+        v.checkpoint()                 # no PendingReceipts gate: the cash is already in the balance
 
     def test_oversized_gift_recovery_preserves_exact_remaining_value(self):
         v = self.vault()

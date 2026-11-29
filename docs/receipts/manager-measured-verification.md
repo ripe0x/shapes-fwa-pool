@@ -167,3 +167,13 @@ self-serve `recoverUnlist`/`recoverLiquidate`; there is no paid keeper fallback 
 shortfall. Dropping the multi-allocation packets leaves the model unable to price any multi-position sync.
 The three-packet snapshot handoff is single-use per snapshot; a clean main -> sync-contexts -> owner-exit
 sequence threads it automatically, but an interrupted run needs the post-setup snapshot recovered by id.
+
+## v2 source rebind (D89 plain backing, A9.10)
+
+Rebinds the profile after D89 removed payment matching and backing uniqueness (keepers list at the
+exact target backing; default 10800 bps). Same three-packet procedure on a fresh 8545 checkpoint:
+[main](manager-measured-50k-receipts-v5.json) PASS 64 tx, [sync-contexts](manager-measured-sync-contexts-v5.json)
+PASS 18, [owner-exit](manager-measured-owner-exit-v5.json) PASS 13; zero public transactions.
+Keeper net on paid work: build 6 paid, 0 losses, minimum +67,083,600,000,000 wei; list 9 paid, 0 losses,
+minimum +25,741,200,000,000 wei; sync 4 paid, 0 losses, minimum +5,458,600,000,000 wei.
+`sim` `test_manager` and `test_forward_randomness` pass (28) against the rebound profile.

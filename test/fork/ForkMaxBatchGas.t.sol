@@ -115,7 +115,6 @@ contract ForkMaxBatchGasTest is ForkBase {
         toBlackout();
         setPackAsk(0.25 ether);
         for (uint256 i; i < open.length; ++i) IFwaAdmin(address(FWA)).kickListing(open[i]);
-        assertEq(vault.pendingReceipts(), 8);
         bytes32 _expected2 = TestVaultOps.configurationHash(vault);
         vm.prank(keeper); vault.sync(open, 0, 0, _expected2);
         assertEq(vault.idlePackCount(), 8, "kicked packs returned to idle");
@@ -158,7 +157,6 @@ contract ForkMaxBatchGasTest is ForkBase {
         toBlackout();
         setPackAsk(0.25 ether);
         for (uint256 i; i < ids.length; ++i) IFwaAdmin(address(FWA)).kickListing(ids[i]);
-        assertEq(vault.pendingReceipts(), 16);
         _billed("sync 16 kicked receipts", abi.encodeCall(PackAccount.sync, (ids, 0, 0, vault.configurationHash())),
             GasQuotes.Q_SYNC); // base quote; per-receipt journal/scan work is added live
         assertEq(vault.idlePackCount(), 16);

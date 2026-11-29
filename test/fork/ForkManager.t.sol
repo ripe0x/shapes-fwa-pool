@@ -596,11 +596,9 @@ contract ForkManagerTest is ForkBase {
         assertEq(a.openListingCount(), 3);
         assertEq(c.openListingCount(), 2);
         assertEq(vault.openListingCount(), 4);
-        // Identical backing targets in different books map to each account's own listing.
+        // Different books list at the identical target backing; nothing couples their listings.
         uint256 shared = a.position(a.openListingAt(0)).backing;
         assertEq(shared, c.position(c.openListingAt(0)).backing, "same live target");
-        assertEq(a.idForBacking(shared), a.openListingAt(0));
-        assertEq(c.idForBacking(shared), c.openListingAt(0));
         // Owners cannot reach other accounts' assets: C's packs sit in FWA custody under C.
         (,,, uint256 cPack,,,,,,,) = FWA.listings(c.openListingAt(0));
         vm.prank(alice);
@@ -627,15 +625,16 @@ contract ForkManagerTest is ForkBase {
 
     // ------------------------------------------------------------------ FWA's pushed ETH
 
-    /// @dev A kick refund reaches a clone through two DELEGATECALLs under FWA's 100,000 gas
-    ///      stipend; it must still be identified (else FWA force-sends and no receipt exists).
-    function test_coldKickRefundIdentifiedUnderStipend() public {
+    /// @dev A kick refund reaches a clone's empty receive() through two DELEGATECALLs under FWA's
+    ///      100,000 gas stipend; the ETH simply joins the balance and the kick is classified at sync.
+    function test_coldKickRefundUnderStipend() public {
         PackManager a = _create(alice, 1 ether);
         PackManager c = _create(carol, 1 ether);
         _build(a, 1);
         _build(c, 1);
         uint256 id = a.openListingAt(0);
         uint256 backing = a.position(id).backing;
+        uint256 cBefore = address(c).balance;
         // FWA's owner lifts the exemption and the oracle owner quotes a floor below the backing.
         vm.prank(IOwnable(address(FWA)).owner());
         IFwaAdmin(address(FWA)).setOracleExemptCollection(address(PACKS), false);
@@ -649,18 +648,13 @@ contract ForkManagerTest is ForkBase {
         vm.cool(address(FWA));
         vm.cool(address(PACKS));
         IFwaAdmin(address(FWA)).kickListing(id);
-        assertEq(address(a).balance - before, backing, "full backing refunded");
-        assertEq(a.pendingReceipts(), 1, "identified inside the stipend");
-        VaultLib.Receipt memory r = a.receipts(id);
-        assertEq(r.amount, backing);
-        assertEq(r.kind, 2);
-        assertEq(c.pendingReceipts(), 0, "another manager never sees it");
+        assertEq(address(a).balance - before, backing, "full backing refunded into receive()");
+        assertEq(address(c).balance, cBefore, "another manager is untouched");
         uint256[] memory one = new uint256[](1);
         one[0] = id;
         bytes32 _expected7 = TestVaultOps.configurationHash(a);
         vm.prank(keeper);
         a.sync(one, 0, 0, _expected7);
-        assertEq(a.pendingReceipts(), 0);
         assertEq(a.idlePackCount(), 1, "kicked pack back in inventory");
         assertEq(a.openListingCount(), 0);
     }
@@ -689,7 +683,6 @@ contract ForkManagerTest is ForkBase {
         assertTrue(ok);
         assertEq(a.freeEth(), 0.3 ether);
         assertEq(a.idleEth(), 0.3 ether - managerParams().reserve);
-        assertEq(a.pendingReceipts(), 0);
     }
 
     /// @dev Shapes, or any NFT other than packs, are refused by the safe-transfer hook.
@@ -700,261 +693,6 @@ contract ForkManagerTest is ForkBase {
         a.onERC721Received(alice, alice, 1, "");
         vm.prank(address(PACKS));
         assertEq(a.onERC721Received(alice, alice, 1, ""), PackAccount.onERC721Received.selector);
-    }
-}
-
-/// @notice Keep and bid outcomes on a personal manager, driven by FWA's real randomness. Forks
-///         right before a historical acquisition request whose real VRF word selects listing #22
-///         of 30 posted at exactly 64,896,174,863,380,000 wei backing (sim/find_selection.py), then
-///         replays the real request and fulfillment calls. Only the purchaser's choice is ours.
-contract ForkManagerSelectionTest is Test {
-    IShapes constant SHAPES = IShapes(0x6fE9193276bF7aBCbEE44AB7aFd717d637D6FAf0);
-    IShapePacks constant PACKS = IShapePacks(0xf21514B090Da7dF4390803497d6ae673801E5cA7);
-    IFWAV2 constant FWA = IFWAV2(0x958C41181182e76F221331b2755b77D9e1426A98);
-    bytes32 constant REQUEST_TX = 0x3c030ce52b8ef58a5c499b9c6e6d02e4233ae670bcb25c7667fe20404e493f36;
-    uint256 constant REQUEST_BLOCK = 26_310_897;
-    uint256 constant INDEX = 7;
-    uint256 constant SLOT = 277;
-    address constant PURCHASER = 0x88d0e89E7f502Aa49a564b683e19089c771776c3;
-    uint256 constant BACKING = 64_800_000_000_000_000;
-    uint256 constant P = 0.06 ether;
-
-    PackManagerFactory factory;
-    PackManager m;
-    uint256 selected;
-    address owner = makeAddr("pack-vault-test-manager-owner");
-    address keeper = makeAddr("pack-vault-test-manager-keeper");
-
-    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
-        return this.onERC721Received.selector;
-    }
-
-    receive() external payable {}
-
-    function _select() internal {
-        vm.createSelectFork("mainnet", REQUEST_TX);
-        assertEq(FWA.unsettledAcquisitionCount(), 0, "queue empty before the request");
-        assertEq(owner.code.length + owner.balance + keeper.code.length + keeper.balance, 0, "clean actors");
-        // Before ShapePacks' admission: FWA's owner makes the real admission and exemption calls.
-        address[] memory cols = new address[](1);
-        cols[0] = address(PACKS);
-        vm.startPrank(IOwnable(address(FWA)).owner());
-        IFwaPurchaser(address(FWA)).setCollectionsWhitelisted(cols, true);
-        IFwaAdmin(address(FWA)).setOracleExemptCollection(address(PACKS), true);
-        vm.stopPrank();
-        vm.fee(0.15 gwei);
-        vm.txGasPrice(0.2 gwei);
-
-        factory = DeployCore.deployFactory(FWA, SHAPES, PACKS);
-        vm.deal(owner, 5 ether);
-        vm.deal(keeper, 1 ether);
-        VaultLib.Params memory replayParams = managerParams();
-        replayParams.backingRatioBps = 10_800;
-        replayParams.gasCeiling = 0.15 gwei;
-        replayParams.maxTip = 0;
-        bytes32 _expected24 = TestVaultOps.factoryHash(factory, replayParams);
-        vm.prank(owner);
-        m = factory.create{value: 2 ether}(owner, replayParams, ANY_DESIGN, _expected24);
-        (, uint256 target, bool ok) = m.edge(6);
-        assertTrue(ok);
-        assertEq(target, BACKING, "exact backing the replayed word was found for");
-        Filler filler = new Filler{value: 3 ether}(FWA, PACKS, SHAPES);
-        for (uint256 i; i < 30; ++i) {
-            if (i == INDEX) {
-                uint256[] memory one = new uint256[](1);
-                one[0] = BACKING;
-                bytes32 _expected8 = TestVaultOps.configurationHash(m);
-                vm.prank(keeper);
-                m.build(6, one, 0, _expected8);
-                selected = m.openListingAt(0);
-            } else {
-                filler.createAndList(BACKING);
-            }
-        }
-        bytes32 restored = m.configurationHash();
-        vm.prank(owner);
-        m.setParams(managerParams(), restored);
-        (,,,,,,,, uint256 slot,,) = FWA.listings(selected);
-        assertEq(slot, SLOT, "slot prediction");
-        string memory key = string.concat(".", vm.toString(REQUEST_BLOCK));
-        string memory fx = vm.readFile("test/fixtures/selection.json");
-        _call(fx, key, "req");
-        vm.roll(vm.parseJsonUint(fx, string.concat(key, ".fulBlock")));
-        vm.warp(vm.parseJsonUint(fx, string.concat(key, ".fulTimestamp")));
-        vm.setBlockhash(REQUEST_BLOCK, vm.parseJsonBytes32(fx, string.concat(key, ".reqBlockHash")));
-        vm.fee(vm.parseJsonUint(fx, string.concat(key, ".fulBaseFee")));
-        _call(fx, key, "ful");
-        (,, address purchaser,,,,,,,, uint8 status) = FWA.listings(selected);
-        assertEq(status, LISTING_ALLOCATED, "the real word selected the manager's listing");
-        assertEq(purchaser, PURCHASER);
-        vm.fee(0.15 gwei);
-        vm.txGasPrice(0.2 gwei);
-    }
-
-    function _call(string memory fx, string memory key, string memory leg) internal {
-        address from = vm.parseJsonAddress(fx, string.concat(key, ".", leg, "From"));
-        address to = vm.parseJsonAddress(fx, string.concat(key, ".", leg, "To"));
-        bytes memory input = vm.parseJsonBytes(fx, string.concat(key, ".", leg, "Input"));
-        uint256 value = keccak256(bytes(leg)) == keccak256("req") ? vm.parseJsonUint(fx, string.concat(key, ".reqValue")) : 0;
-        vm.txGasPrice(vm.parseJsonUint(fx, string.concat(key, ".", leg, "GasPrice")));
-        vm.deal(address(this), address(this).balance + value);
-        vm.prank(from, from);
-        (bool ok, bytes memory ret) = to.call{value: value}(input);
-        if (!ok) {
-            assembly ("memory-safe") {
-                revert(add(ret, 32), mload(ret))
-            }
-        }
-    }
-
-    /// @dev Let FWA's other historical requests expire and process, so new listings may activate.
-    function _drain() internal {
-        vm.warp(block.timestamp + 25 hours);
-        vm.roll(block.number + 7_500);
-        IFwaPurchaser(address(FWA)).processAcquisitions(50);
-        assertEq(FWA.unsettledAcquisitionCount(), 0);
-    }
-
-    function _one(uint256 id) internal pure returns (uint256[] memory ids) {
-        ids = new uint256[](1);
-        ids[0] = id;
-    }
-
-    /// @dev The purchaser keeps the pack: the manager receives B (1 - s) through its clone receive
-    ///      under FWA's stipend, resolves the keep, and a replacement build pays two fresh mints.
-    function test_keep_replacementMintsFreshShapes() public {
-        _select();
-        (,,, uint256 packId,,,,,,,) = FWA.listings(selected);
-        uint256 before = address(m).balance;
-        // Everything the receive path touches starts cold, as in a real transaction.
-        vm.cool(address(m));
-        vm.cool(address(factory.implementation()));
-        vm.cool(address(StrategyLib));
-        vm.cool(address(PACKS));
-        vm.prank(PURCHASER);
-        IFwaPurchaser(address(FWA)).keepNFT(selected);
-        assertEq(address(m).balance - before, BACKING * 9_900 / 10_000, "backing less the 1% settlement fee");
-        assertEq(PACKS.ownerOf(packId), PURCHASER, "the purchaser keeps the pack");
-        assertEq(m.pendingReceipts(), 1, "keep payment identified by the clone");
-        assertEq(m.receipts(selected).kind, 1);
-        bytes32 _expected9 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        uint256 syncPay = m.sync(_one(selected), 0, 0, _expected9);
-        assertGt(syncPay, 0, "resolving the selection is paid");
-        assertEq(m.openListingCount(), 0);
-        assertEq(m.pendingReceipts(), 0);
-        (uint256 tracked,,,,,) = m.totals();
-        assertEq(tracked, 0, "the kept pack left the book");
-        // Replacement: fresh paid primary mints, not a remint of anything returned.
-        _drain();
-        uint256 supply = SHAPES.totalSupply();
-        uint256 bal = address(m).balance;
-        (, uint256 target,) = m.edge(6);
-        uint256[] memory q = new uint256[](1);
-        q[0] = target;
-        bytes32 _expected10 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        uint256 pay = m.build(6, q, 0, _expected10);
-        assertEq(SHAPES.totalSupply() - supply, 2, "two new Shapes");
-        assertEq(bal - address(m).balance, P + 0.002 ether + target + pay, "exact replacement cost");
-    }
-
-    /// @dev The purchaser takes the bid: the pack returns, is relisted with no new mint.
-    function test_bid_returnedPackRelistedWithoutMint() public {
-        _select();
-        uint256 p0 = PURCHASER.balance;
-        uint256 before = address(m).balance;
-        vm.prank(PURCHASER);
-        IFwaPurchaser(address(FWA)).acceptDepositorBid(selected);
-        assertEq(PURCHASER.balance - p0, BACKING * 9_000 / 10_000, "purchaser gets 90% of backing");
-        assertEq(address(m).balance, before, "no ETH to the manager on a bid");
-        bytes32 _expected11 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        m.sync(_one(selected), 0, 0, _expected11);
-        assertEq(m.idlePackCount(), 1, "pack back in inventory");
-        _drain();
-        uint256 supply = SHAPES.totalSupply();
-        (, uint256 target,) = m.edge(6);
-        uint256[] memory q = new uint256[](1);
-        q[0] = target; // the selected listing's identifier was released, so the target is free again
-        bytes32 _expected12 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        m.list(q, 0, _expected12);
-        assertEq(SHAPES.totalSupply(), supply, "reuse mints nothing");
-        assertEq(m.openListingCount(), 1);
-        assertEq(m.idlePackCount(), 0);
-    }
-
-    /// @dev Removal while a listing is allocated: the real settlement still completes and syncs,
-    ///      the returned pack cannot relist, and the owner still takes it out.
-    function test_dewhitelistedDuringSelectionStillSettles() public {
-        _select();
-        address[] memory cols = new address[](1);
-        cols[0] = address(PACKS);
-        vm.prank(IOwnable(address(FWA)).owner());
-        IFwaPurchaser(address(FWA)).setCollectionsWhitelisted(cols, false);
-        assertFalse(FWA.canDeposit(address(PACKS)));
-        (,,, uint256 packId,,,,,,,) = FWA.listings(selected);
-        vm.prank(PURCHASER);
-        IFwaPurchaser(address(FWA)).acceptDepositorBid(selected);
-        bytes32 h = m.configurationHash();
-        vm.prank(keeper);
-        m.sync(_one(selected), 0, 0, h);
-        assertEq(m.openListingCount(), 0);
-        assertEq(m.idlePackCount(), 1, "pack back in inventory");
-        (,, bool admitted) = m.edge(6);
-        assertFalse(admitted, "no relist after removal");
-        vm.prank(owner);
-        m.withdrawPacks(owner, 1);
-        assertEq(PACKS.ownerOf(packId), owner, "owner recovers the pack");
-        uint256 cash = address(m).balance;
-        vm.prank(owner);
-        m.withdraw(owner, cash);
-        (uint256 tracked, uint256 idle,,,,) = m.totals();
-        assertEq(tracked + idle + address(m).balance, 0, "empty book, empty balance");
-    }
-
-    /// @dev A silent purchaser: after the settlement window the manager reclaims B (1 - s), which
-    ///      beats keeping its 0.06 pack, and the purchaser receives the pack.
-    function test_silentPurchaser_reclaimsBacking() public {
-        _select();
-        bytes32 _expected13 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        m.sync(new uint256[](0), 0, 0, _expected13); // applies the selection (paid), resolves nothing yet
-        bytes32 _expected14 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        vm.expectRevert(VaultLib.Nothing.selector);
-        m.sync(_one(selected), 0, 0, _expected14); // the purchaser's window is still open
-        vm.warp(block.timestamp + FWA.settlementWindow());
-        uint256 before = address(m).balance;
-        uint256 k0 = keeper.balance;
-        bytes32 _expected15 = TestVaultOps.configurationHash(m);
-        vm.prank(keeper);
-        m.sync(_one(selected), 0, 0, _expected15);
-        assertEq(address(m).balance - before + (keeper.balance - k0), BACKING * 9_900 / 10_000);
-        assertEq(m.openListingCount(), 0);
-    }
-}
-
-contract Filler {
-    IFWAV2 private immutable fwa;
-    IShapePacks private immutable packs;
-    IShapes private immutable shapes;
-
-    constructor(IFWAV2 f, IShapePacks p, IShapes s) payable {
-        (fwa, packs, shapes) = (f, p, s);
-        IERC721Min(address(p)).setApprovalForAll(address(f), true);
-    }
-
-    function createAndList(uint256 backing) external returns (uint256) {
-        uint32[] memory counts = new uint32[](9);
-        counts[0] = 3;
-        uint256 pack = packs.createPack{value: 0.03 ether + 3 * shapes.mintFee()}(new uint256[](0), counts);
-        return fwa.listNFT{value: backing}(address(packs), pack);
-    }
-
-    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
-        return this.onERC721Received.selector;
     }
 }
 

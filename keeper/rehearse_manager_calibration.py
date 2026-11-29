@@ -287,7 +287,7 @@ def main():
                     expected_op='setExiting' if not read(manager,'windingDown()',returns=('bool',))[0] else ('unlist' if ids else ('liquidate' if number(manager,'idlePackCount()') else 'withdraw'))
                     _,exit_data=cli(f'owner-exit-{step}',expected_op,True,exit_state,10**16-signed_before);signed_before=exit_data['signed_upper_wei']
                 terminal=dict(cash=int(rpc('eth_getBalance',manager,'latest'),16),credit=number(FWA,'feeCredit(address)',['address'],[manager]),
-                    open=number(manager,'openListingCount()'),idle=number(manager,'idlePackCount()'),recovery=number(manager,'recoveryPackCount()'),receipts=number(manager,'pendingReceipts()'))
+                    open=number(manager,'openListingCount()'),idle=number(manager,'idlePackCount()'),recovery=number(manager,'recoveryPackCount()'))
                 assert not any(terminal.values()) and signed_before<=10**16
                 report['zeroBudgetExit']=dict(account=manager,terminal=terminal,signedMaximumWei=signed_before);save()
             manager=original

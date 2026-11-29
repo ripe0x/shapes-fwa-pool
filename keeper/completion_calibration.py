@@ -70,7 +70,7 @@ def calibrate_receipts(R, reuse_launch=False, half_only=False):
                 k,backing,ok=R.edge3(account,units)
                 if not ok:
                     raise RuntimeError('extreme recipe lacks real admission economics')
-                proposals=[backing+i*10_000 for i in range(4)]
+                proposals=[backing]*4  # a keeper lists every built pack at exactly edge()'s backing
                 R.send(R.KEEPER,account,'build(uint256,uint256[],uint256)',units,'['+','.join(map(str,proposals))+']',0)
                 rows.append(dict(units=units,count=4,shapes=(7 if units==29 else 3)*4,actualMintFeeWei=10**15,
                     baseFeeWei=base,k=k,backingWei=backing,configuration=extreme,transactionGasLimit=B.MAX_GAS))
@@ -84,7 +84,7 @@ def calibrate_receipts(R, reuse_launch=False, half_only=False):
                     _,backing,ok=R.edge3(account,3)
                     if not ok:
                         raise RuntimeError('sixteen-pack calibration lacks real admission')
-                    proposals=[backing+(group*4+i)*10_000 for i in range(4)]
+                    proposals=[backing]*4  # listings may share a backing; the keeper repeats the target
                     R.send(R.KEEPER,account,'build(uint256,uint256[],uint256)',3,'['+','.join(map(str,proposals))+']',0)
                 ids=R.ids(account)
                 if len(ids)!=16:

@@ -26,7 +26,7 @@ def main():
         _,backing,ok=R.edge3(R.VAULT)
         if not ok:
             raise RuntimeError('tail calibration requires actual admission')
-        R.send(R.KEEPER,R.VAULT,'build(uint256,uint256[],uint256)',3,'['+','.join(str(backing+i*10_000) for i in range(4))+']',0)
+        R.send(R.KEEPER,R.VAULT,'build(uint256,uint256[],uint256)',3,'['+','.join(str(backing) for _ in range(4))+']',0)
         witness=R.num(R.call(R.VAULT,'openListingAt(uint256)(uint256)',0))
         ck=R.num(R.call(R.VAULT,'requestCharge()(uint256)'))
         R.send(R.HOLDER2,R.VAULT,'deposit()',value=R.E//10+ck)

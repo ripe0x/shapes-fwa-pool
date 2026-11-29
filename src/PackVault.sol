@@ -425,7 +425,7 @@ contract PackVault is PackAccount {
 
         (uint256 oldest, uint64 allocatedAt) = VaultLib.oldestAllocation(s.book);
         if (oldest != 0 && block.timestamp >= uint256(allocatedAt) + f.settlementWindow()) revert SyncFirst();
-        VaultLib.harvestCredit(s.book, f);
+        VaultLib.harvestCredit(f);
         (uint256 nav, uint256 gasQ) = VaultLib.checkpointNav(s.params, s.book, f, packs, _free(), witnessId);
         if (s.book.unresolvedKeepUplift * BPS > nav * s.params.upliftBoundBps) revert AllocatedExposure();
 
