@@ -1,5 +1,5 @@
 {
- "comment": "Unsigned reuse-only evaluation candidate; not approved production economics. 0.03 ETH packs, three paid 0.01 ETH mints; 11053 bps (0.033159 ETH) backing, so a kept pack repays its Shapes and 0.0005 ETH mint fees even at FWA's 5% settlement-fee cap, 25 bps pooled uplift, 0.006 ETH reserve. Measured-work cap plus receipt-calibrated 50000 gas overhead; all numerical inputs remain owner adjustable.",
+ "comment": "Unsigned reuse-only evaluation candidate; not approved production economics. 0.03 ETH packs, three paid 0.01 ETH mints; 10800 bps (0.0324 ETH) backing, so keeping the pack beats both FWA bids for the purchaser (ETH 90%, token 91.5%) and a keep still returns the pack's face at FWA's 5% settlement-fee cap (A9.10), 25 bps pooled uplift, 0.006 ETH reserve. Measured-work cap plus receipt-calibrated 50000 gas overhead; all numerical inputs remain owner adjustable.",
  "minEdgeBps": 100,
  "distributionBps": 0,
  "keeperShareBps": 2500,
@@ -13,7 +13,7 @@
  "routineCapWei": 30000000000000000,
  "routineRatePerDayWei": 10000000000000000,
  "upliftBoundBps": 25,
- "backingRatioBps": 11053,
+ "backingRatioBps": 10800,
  "acceptedMintFeeWei": 500000000000000,
  "minDepositWei": 10000000000000000,
  "minDistributionWei": 10000000000000000,
