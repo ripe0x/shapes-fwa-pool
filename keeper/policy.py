@@ -524,8 +524,14 @@ def status(s, planned=None):
         out.append(("MINT_FEE_NOT_ACCEPTED", "action", f"live mint fee {s.mint_fee} wei exceeds accepted {s.accepted_mint_fee} wei"))
     if s.routine_budget == 0:
         out.append(("ROUTINE_BUDGET_EMPTY", "wait", "strategy work is unpaid until the routine budget refills"))
-    if s.locked_shares or s.winding_down:
+    # Only while something is left to unwind: a fully exited account has nothing for anyone to do.
+    if s.locked_shares or (s.winding_down and (s.open_positions or s.idle_packs or s.recovery_packs)):
         out.append(("EXITS_UNPAID", "action", "unlisting and liquidation are unpaid; holders can run them; sync uses routine permission"))
+    # A manager short of one pack's build cost waits for a deposit; say so instead of "operating normally".
+    one_pack = s.build_units * UNIT + shape_count(s.build_units) * s.mint_fee + s.backing
+    if s.build_room and s.backing and not (s.winding_down or s.listing_paused) and s.idle_eth - s.idle_funding < one_pack:
+        out.append(("UNDERFUNDED", "wait", f"{s.build_room} pack(s) to build; one needs about {one_pack / 1e18:.4f} ETH, "
+                    f"{max(0, s.idle_eth - s.idle_funding) / 1e18:.4f} ETH available"))
     if s.reserve < reserve_need(s) and not s.winding_down:
         out.append(("RESERVE_BELOW_NEED", "info", f"reserve {s.reserve / 1e18:.4f} ETH; maximum listing and sync batches quote {reserve_need(s) / 1e18:.4f} ETH"))
     if not out:

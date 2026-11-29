@@ -256,3 +256,19 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def status_signals():
+    """A fully exited manager raises no standing action; an unfunded build says UNDERFUNDED."""
+    exited = state(winding_down=True, open_positions=0, idle_packs=0, recovery_packs=0)
+    assert "EXITS_UNPAID" not in [c[0] for c in status(exited)]
+    unwinding = state(winding_down=True, open_positions=2)
+    assert "EXITS_UNPAID" in [c[0] for c in status(unwinding)]
+    short = state(build_units=3, build_room=3, backing=324 * 10**14, idle_eth=14 * 10**15, idle_funding=0)
+    assert "UNDERFUNDED" in [c[0] for c in status(short)], status(short)
+    funded = state(build_units=3, build_room=3, backing=324 * 10**14, idle_eth=214 * 10**15, idle_funding=0)
+    assert "UNDERFUNDED" not in [c[0] for c in status(funded)]
+    print("status signals: exited manager quiet, underfunded build flagged")
+
+
+status_signals()
