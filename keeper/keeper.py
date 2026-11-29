@@ -43,12 +43,19 @@ LISTING_T = "(address,address,address,uint256,uint256,uint256,uint256,uint256,ui
 
 
 def cast(*args):
-    try:
-        return subprocess.check_output(["cast", *map(str, args), "--rpc-url", RPC], text=True, stderr=subprocess.PIPE).strip()
-    except subprocess.CalledProcessError as exc:
-        if exc.stderr:
-            sys.stderr.write(exc.stderr)
-        raise
+    # Reads only (sends go through tx.py). A public gateway throttles bursts: retry a rate-limited
+    # read twice with backoff rather than failing the whole pass and flapping /health.
+    for attempt in range(3):
+        try:
+            return subprocess.check_output(["cast", *map(str, args), "--rpc-url", RPC], text=True, stderr=subprocess.PIPE).strip()
+        except subprocess.CalledProcessError as exc:
+            throttled = re.search(r"429|rate.?limit|too many requests", exc.stderr or "", re.I)
+            if throttled and attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            if exc.stderr:
+                sys.stderr.write(exc.stderr)
+            raise
 
 
 def call(to, sig, *args, block=None, fees=()):
@@ -327,7 +334,9 @@ def read_state(vault, slowdown, burn=False, pooled=True):
         if locked:
             owed = -(-locked * num(at(vault, "lastNav()(uint256)")) // supply)
         checkpoint_done = num(at(vault, "lastCheckpointInterval()(uint256)")) == now // (12 * 3600)
-    tokens = read_tokens(vault, index.token_candidates(policy.MAX_BATCH["tokens"]) if burn else [], head)
+    # Token reads only matter when this keeper burns rewards.
+    tokens = read_tokens(vault, index.token_candidates(policy.MAX_BATCH["tokens"]), head) if burn \
+        else dict(token_pending=0, token_ids=[], token_credit=0, token_held=0)
     state = policy.State(
         now=now, gas_price=base_fee + tip, base_fee=base_fee, gas_ceiling=ceiling,
         max_tip=tip, share_bps=share, k=num(k), backing=num(backing), min_edge_bps=min_edge,
@@ -473,7 +482,9 @@ def compensation(vault, args, sender, fees=()):
 # Billed gas / eth_estimateGas per call, from canary-rehearsal receipts (docs/GAS.md). The estimate
 # sets the gas limit; billed gas sets the cost. Replaced by this keeper's own receipts once it has
 # three of a kind.
-BILLED_PER_ESTIMATE = dict(build=0.92, list=0.98, sync=0.93, unlist=0.80, liquidate=0.80, checkpoint=0.97,
+# Receipt gas / estimate before three own receipts exist; v5 receipts: build 0.87-0.90, list 0.93-0.94,
+# sync 0.78-0.91 (eth_simulateV1, the exact path, is throttled on the public gateway).
+BILLED_PER_ESTIMATE = dict(build=0.92, list=0.98, sync=0.91, unlist=0.80, liquidate=0.80, checkpoint=0.97,
                            harvest=0.95, burnTokens=0.95)
 
 
@@ -719,7 +730,8 @@ def run_account(a, tm, account, pooled):
             alternatives = step[0] in ("sync", "syncCheckpoint") and any(st[0] in ("sync", "syncCheckpoint") for st in steps[1:])
             if not alternatives:
                 declined.append(("LIABILITY_WORK_SKIPPED", "action",
-                                 f"{step[0]} needs --max-loss-wei >= {cost_ - pay} or lower gas"))
+                                 f"{step[0]} declined: estimated gas cost exceeds its pay by {cost_ - pay} wei "
+                                 f"(the estimate can overshoot; --max-loss-wei {max_loss} absorbs that)"))
             print(f"skip {step[0]}: pay {pay} wei < cost ~{need} wei beyond --max-loss-wei {max_loss}")
             continue
         # minPay: pay and this keeper's gas both move with basefee, so the floor is relative: 80% of
@@ -740,6 +752,8 @@ def run_account(a, tm, account, pooled):
             if pay + max_loss < signed_cost * (10_000 + a.min_return_bps) // 10_000:
                 skip.add(plan_key(step))
                 tm.state["stats"]["skipped_loss"] += 1
+                declined.append(("LIABILITY_WORK_SKIPPED", "action",
+                                 f"{step[0]} declined at signing: cost ~{signed_cost} wei exceeds pay {pay} + loss allowance {max_loss}"))
                 print(f"skip {step[0]}: signed-call cost ~{signed_cost} exceeds accepted payment/loss")
                 continue
         if a.caller_funded_exit:
@@ -827,7 +841,8 @@ def serve_health(port, stale_after):
 
         def log_message(self, *_):
             pass
-    srv = HTTPServer(("127.0.0.1", port), H)
+    # All interfaces so Fly's machine check can reach it; the app has no public service.
+    srv = HTTPServer(("0.0.0.0", port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
