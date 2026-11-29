@@ -179,15 +179,17 @@ def first_block_at(timestamp, head):
     return lo
 
 
-def get_index(vault, block, now):
+def get_index(vault, block, now, lookback=False):
     chain = quantity(rpc("eth_chainId"))
     deployment = num(call(vault, "deploymentBlock()(uint256)", block=block))
     # One index per account, in --index (a directory) or beside this file.
     path = str(Path(INDEX_PATH or Path(__file__).parent) / f"index-{chain}-{vault.lower()}-{deployment}.sqlite")
     key = (path, chain, vault.lower(), deployment)
     if key not in INDEXES:
+        # Nothing before the account's deployment can involve it. Reach back 7 days only when the
+        # deployment slowdown gate is configured, since that is all the trailing volume feeds.
         INDEXES[key] = event_index.EventIndex(path, chain, vault, deployment,
-                                             lambda: first_block_at(now - 7 * 86400, block))
+                                             (lambda: first_block_at(now - 7 * 86400, block)) if lookback else None)
     index = INDEXES[key]
     index.vault = vault
     sync_index(index, block)
@@ -273,7 +275,7 @@ def read_state(vault, slowdown, burn=False, pooled=True):
     # distributions: those pool-only views do not exist on it and must not be read.
     header = rpc("eth_getBlockByNumber", "latest", False)
     head, now, base_fee = (quantity(header[k]) for k in ("number", "timestamp", "baseFeePerGas"))
-    index = get_index(vault, head, now)
+    index = get_index(vault, head, now, lookback=slowdown > 0)
     at = lambda to, sig, *args: call(to, sig, *args, block=head)
     account_owner = at(vault, 'owner()(address)') if not pooled else None
     p = decode_params(at(vault, f"getParams()({PARAMS_T})"))
@@ -657,8 +659,8 @@ def run_account(a, tm, account, pooled):
         if sent == 0:
             print(f"account {account} ({'pool' if pooled else 'manager'}) {policy_info(account)}")
             print(f"gas {state.gas_price / 1e9:.3f} gwei, {state.open_positions} open, {state.idle_packs} idle packs, "
-                  f"idle {state.idle_eth / 1e18:.4f} ETH, cycle net {policy.cycle_net(state) / 1e15:.3f} mETH, "
-                  f"7d volume {state.recent_volume:.0f}/day")
+                  f"idle {state.idle_eth / 1e18:.4f} ETH, cycle net {policy.cycle_net(state) / 1e15:.3f} mETH"
+                  + (f", 7d volume {state.recent_volume:.0f}/day" if state.slowdown_volume else ""))
             for code, kind, detail in codes:
                 print(f"status {code} [{kind}] {detail}")
             for n in state.notes:
