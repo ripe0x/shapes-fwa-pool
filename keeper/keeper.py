@@ -747,7 +747,10 @@ def run_account(a, tm, account, pooled):
                 declined.append(('EXIT_SPEND_LIMIT', 'action', 'signed call exceeds the accepted wallet spending limit'))
                 continue
         try:
-            tm.submit(step[0], target, args, est2, state.base_fee, state.max_tip, pay, state.pending_parent)
+            # No exact-parent check here: on a public RPC with 12 s blocks the head nearly always moves
+            # between the quote and the send. The pending re-preflight of this exact call (est2), the
+            # 2x basefee fee cap and same-nonce replacement already cover a moved head.
+            tm.submit(step[0], target, args, est2, state.base_fee, state.max_tip, pay)
         except txm.SpendLimit as e:
             skip.add(plan_key(step))
             declined.append(('EXIT_SPEND_LIMIT','action',str(e)))

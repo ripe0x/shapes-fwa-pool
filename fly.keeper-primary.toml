@@ -14,7 +14,7 @@ primary_region = "iad"
   dockerfile = "keeper/Dockerfile"
 
 [env]
-  FACTORY = "0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4"
+  FACTORY = "0x4D86BAaE41b882AAE957D10452f494e95C8DE205"
   RPC_URL = "https://mainnet.gateway.tenderly.co"
   POLL_SECONDS = "60"
   KEEPER_ARGS = ""  # exit work is unpaid; owners run it with --caller-funded-exit

@@ -26,7 +26,7 @@ def arithmetic():
                   gas_ceiling=500_000_000, work_fee=20_000_000_000_000)
     old = P.edge_backing(price=500_000_000, **kwargs)
     future = P.edge_backing(price=443_750_000, **kwargs)
-    assert old == future == 66_318_000_000_000_000, (old, future)
+    assert old == future == 64_800_000_000_000_000, (old, future)  # 0.06 ETH x 10800 bps
     # A non-owner keeper lists at exactly this target, so a basefee change cannot move the proposal.
     print("inclusion arithmetic: EIP1559 roundings pass; backing target is basefee-independent")
 
