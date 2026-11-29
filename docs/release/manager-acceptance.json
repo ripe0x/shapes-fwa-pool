@@ -1,34 +1,36 @@
 {
- "name": "Main pool individual manager launch",
+ "name": "Main pool individual manager launch, v2 (plain backing)",
  "deployment_target": "manager",
  "status": "PREPARED_FOR_OWNER_SIGNATURE",
- "manifest_sha256": "e877b9156788005f8c91d4af75db60c93d08eea1b78b63a2e24a4857a2d60bca",
+ "manifest_sha256": "1b41c8b58524f62ae7a16ba61e5a389fbd9d392458d4d41c488ad8f19132ad9b",
  "signature": "deploy/manager-release-acceptance.sig (absent until the owner signs the SHA-256 of this file)",
- "implementation_revision": "0351fd9f3f7ce7f9d3f4a1013d5ddb2c99efaf13",
- "app_revision": "c7a605a6bca197dbeee9de0a77d120853157d339",
+ "implementation_revision": "6c19765 (branch claude/v2-plain-backing)",
+ "app_revision": "17cea07 (fwa-pool-balancer branch claude/manager-v2)",
  "manager_values": "deploy/manager.json",
  "deployment_values": "deploy/manager-factory.json",
- "unsigned_package": "deploy/manager-unsigned-cutover.json (block 26,509,978, signer nonce 4259, factory 0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4, implementation 0xEB1B5F61e1b4D4cd379DF9aA0421fb25cB34b52F)",
+ "unsigned_package": "deploy/manager-unsigned-cutover.json (block 26,517,519, signer nonce 4270, factory 0x4D86BAaE41b882AAE957D10452f494e95C8DE205, implementation 0x92a79bCBAb6fC6121bc586D4Daee12F4d7eB2118)",
+ "supersedes": "v1 factory 0xBFfF9760EC41a3a9167f641E17AF8d93503C79a4 (deployed 2026-11-28; its manager 0x81fdc71dd795a26f4DaECC01EEa6BC185E8b8E61 is unbuilt and keeps v1 code). v1 acceptance and signature are kept in deploy/manager-unsigned-history/.",
  "shared_vault_open": false,
  "owner_accepts_by_signing": [
-  "Deploying the manager-only release named by manifest_sha256: the factory, the PackManager implementation and the three libraries. No PackVault.",
+  "Deploying the manager-only v2 release named by manifest_sha256: a new factory, PackManager implementation and three libraries. No PackVault.",
+  "D89 / A9.10: open listings may share a backing; FWA's pushed payments are no longer matched to listings (settlement reads FWA's record and pack custody); keepers list at exactly the configured backing; a manager's owner may build and list at any backing between the keep floor and FWA's cap.",
+  "Default backing 10800 bps. At FWA's 5% fee cap a keep returns at least the pack's face but no longer also repays its mint fees from settlement alone.",
   "The deployer becomes the factory admin and may change the implementation future managers clone (A9.8).",
-  "Manager economics as in OWNER-REQUIREMENTS.md A8 and A9 and deploy/manager.json: 0.03 ETH packs at 11053 bps backing, 0.006 ETH reserve, one routine keeper budget (0.03 ETH cap, 0.01 ETH/day), bounded measured keeper pay, unpaid exit work, exact owner pack mix.",
-  "The operating return of a manager is not measured: no executed or modeled evidence shows a profitable reuse cycle. Launch accepts that."
+  "The operating return of a manager is modelled, not measured: per 0.03 ETH pack per month at 153 draws/day and 0.04 gwei, keep about +0.00266 ETH at 1% fee, bid about +0.00184. These depend on FWA volume, fees, pool mix and purchaser choices."
  ],
  "evidence": [
-  "Launch audit of 8e9034d (A informed, B uninformed): no owner-only asset bypass; findings E1, E2, I1, I2 repaired in D88.",
-  "Release-candidate re-audit of 0351fd9: E1, E2, I2 held on executed paths; its I1 exception is the closed MAIN_POOL_OPEN cutover switch; its O6 exception concerns the closed vault's unsigned asset-flow.json.",
-  "Full CANDIDATE_RUN=1 fork suite passes except 4 trace-preservation guards and 2 scale tests that need a higher gas limit.",
-  "Gas profile v4 (docs/receipts/manager-measured-cost-calibration.json) bound to current src: no keeper-loss receipts for build, list or sync.",
-  "release.py check passes without signature."
+  "Independent first-principles review of contracts, keeper and app (three reviewers): backing uniqueness and payment matching vestigial for managers.",
+  "Independent review of the v2 diff: no non-owner extraction or overpayment path; no double-count or stuck state from removing receipts; formulas confirmed against FWA's verified source.",
+  "Full candidate fork suite on v2: 272 passed; failures are 2 known scale tests needing a higher gas limit, 4 trace-preservation guards, and ForkMainCheckpointFairness (vault-only real-VRF fixture built around unique backings; deferred to the vault review).",
+  "New ForkPlainBacking suite 9/9: identical backings, owner versus keeper backing, real keep and bid round trips, receive() 30,567 gas.",
+  "Gas profile v5 bound to v2 source: no keeper-loss receipts for build, list or sync.",
+  "Local production-path deploy (script/deploy.sh on a mainnet fork) and app exercise: create at 10800, owner build and list of 3 packs at one 0.0324 ETH backing, backing setting, send packs to wallet."
  ],
  "not_executed": [
-  "Bid and silent-purchaser outcomes at launch backing.",
-  "Sixteen of a manager's own listings selected in one sync.",
-  "A keeper sync after a real completed VRF selection on a current-block fork.",
-  "Public inclusion, live gas markets and long idle periods."
+  "A keeper sync after a real completed VRF selection on a current-block fork through the production keeper.",
+  "Public inclusion, live gas markets and long idle periods.",
+  "The production keeper's send-path fix (held until after v2 by owner decision); the keeper stays stopped until then."
  ],
- "authorization": "Preparation only. Signing accepts this release; it does not itself broadcast. Funding the signer, merging, signing deployment transactions, postflight, app cutover (MAIN_POOL_OPEN) and keeper start remain owner actions.",
+ "authorization": "Preparation only. Signing accepts this release; it does not itself broadcast. Merging, signing deployment transactions, postflight, app cutover and keeper start remain owner actions.",
  "release_ready": "only with a valid owner signature over this file"
 }
