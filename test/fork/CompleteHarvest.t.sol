@@ -49,11 +49,11 @@ contract CompleteHarvestTest is ForkBase {
         // reached through actual construction"), so tighten the seed build's keeper quote below the
         // measured two-pack work: the pay saturates the funding cap and construction spends all
         // provisioned cash, exactly as the original (pre-E2) saturated build did.
-        p.gasSchedule.listed = 750_000; // baseGas 2,980,000 < measured 3,082,166, so the seed build saturates
+        p.gasSchedule.listed = 725_000; // baseGas 2,980,000 < measured 3,023,149 (v2), so the seed build saturates
         uint256 baseGas = uint256(p.gasSchedule.build) + 2 * (uint256(p.gasSchedule.buildPack)
             + 2 * p.gasSchedule.buildShape + p.gasSchedule.listed);
         uint256 exactOpening = 2 * (P + FEE_PER_PACK + P * p.backingRatioBps / 10_000)
-            + (baseGas + p.gasSchedule.overhead) * 0.2 gwei + 10_000; // second live backing needs its own 10,000-wei tag
+            + (baseGas + p.gasSchedule.overhead) * 0.2 gwei; // both listings share the target backing
         address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
         uint256 dust = predicted.balance;
         vault = DeployCore.deploy(FWA, SHAPES, PACKS, owner, p, exactOpening - dust, keccak256(abi.encode(p, SHAPES.mintFee(), false, false)));
