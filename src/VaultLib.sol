@@ -121,6 +121,8 @@ library VaultLib {
     uint256 internal constant MAX_REBASE_SCAN = 96; // independent of every economic setting
 
     uint256 internal constant MAX_BATCH = 16;
+    /// Harvest's own bound: claiming is far lighter than building or listing (MEASURING; final value set from ForkHarvestScale).
+    uint256 internal constant MAX_HARVEST_BATCH = 256;
     uint256 internal constant MAX_JOURNAL = 128;
     uint256 internal constant MAX_SELECTIONS = 16;
     /// Pricing reads at most this many allocation queue entries. The queue from its head holds only
@@ -940,7 +942,7 @@ library VaultLib {
     }
 
     function harvest(Book storage b, IFWAV2 f, uint256[] calldata ids) external {
-        if (ids.length > MAX_BATCH) revert BadBatch();
+        if (ids.length > MAX_HARVEST_BATCH) revert BadBatch();
         for (uint256 i; i < ids.length; ++i) {
             if (i != 0 && ids[i] <= ids[i - 1]) revert BadBatch();
         }
