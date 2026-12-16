@@ -121,8 +121,9 @@ library VaultLib {
     uint256 internal constant MAX_REBASE_SCAN = 96; // independent of every economic setting
 
     uint256 internal constant MAX_BATCH = 16;
-    /// Harvest's own bound: claiming is far lighter than building or listing (MEASURING; final value set from ForkHarvestScale).
-    uint256 internal constant MAX_HARVEST_BATCH = 256;
+    /// Harvest's own bound (D90). Claiming costs about 50,000 gas a listing (ForkHarvestScale: 205 listings
+    /// 10,356,304), so 200 is about 10.1M: under EIP-7825's 16,777,216 even after a wallet's 1.5x estimate pad.
+    uint256 internal constant MAX_HARVEST_BATCH = 200;
     uint256 internal constant MAX_JOURNAL = 128;
     uint256 internal constant MAX_SELECTIONS = 16;
     /// Pricing reads at most this many allocation queue entries. The queue from its head holds only

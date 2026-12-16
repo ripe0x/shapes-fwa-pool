@@ -1447,3 +1447,21 @@ fees (bid +B(k-1), keep +B(k-s)-P-mint). At 11053 the 91.5% token bid paid the p
 keeping a 0.03 ETH pack, steering picks to the lower-earning bid; at 10800 keeping beats both bids.
 **Vault:** the closed PackVault loses its receipt checkpoint gate and needs its own review before
 any deployment.
+
+## D90. Harvest gets its own bound: 200 listings (owner, 2026-12-16)
+
+`harvest` shared `MAX_BATCH = 16` with build, list and unlist, which is sized for building. Owners
+with many listings needed one transaction per 16 to collect fees (one owner: 11 for 175 packs),
+where FWA's own `claimListingFees` takes any count. `VaultLib.MAX_HARVEST_BATCH = 200` now bounds
+`VaultLib.harvest` alone (`PackAccount.MAX_HARVEST_BATCH` exposes it); every other batch keeps 16.
+**Measured** (`ForkHarvestScale.t.sol`, candidate code etched over the live v2 implementation on
+manager 0x4316…6084, block 26,644,020, each test cold): 16 listings 883,306 gas, 32 1,675,713,
+64 3,264,029, 200 10,085,432, 205 10,356,304. About 50,000 gas a listing: FWA's claim about 12,000
+(205 listings alone 2,460,171), the manager's fee-debt bookkeeping about 38,000.
+**Why 200:** about 10.1M, under 16,777,216 after a wallet's 1.5x estimate pad (15.1M); 256 would be
+about 13M, over after that pad. The hard ceiling is about 330.
+**Rejected:** cheaper bookkeeping (one event per call, a narrower FWA read). It would save an
+estimated 10,000 to 15,000 gas a listing and move the safe bound to about 260; 200 already covers
+every manager seen, and it would change accounting code.
+**Scope:** new managers only (D87: the factory admin sets the implementation; existing clones keep
+16). PackVault's other batch bounds are unchanged.

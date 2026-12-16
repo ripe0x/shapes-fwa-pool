@@ -30,6 +30,7 @@ abstract contract PackAccount is ReentrancyGuard, Ownable {
     uint256 public constant MAX_BATCH = VaultLib.MAX_BATCH;
     uint256 public constant MAX_LIST_BATCH = VaultLib.MAX_LIST_BATCH;
     uint256 public constant MAX_BUILD_BATCH = VaultLib.MAX_BUILD_BATCH;
+    uint256 public constant MAX_HARVEST_BATCH = VaultLib.MAX_HARVEST_BATCH;
     uint256 public constant MAX_WORK_FEE = VaultLib.MAX_WORK_FEE;
 
     VaultLib.Strategy internal s;

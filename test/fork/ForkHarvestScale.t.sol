@@ -20,7 +20,7 @@ contract ForkHarvestScaleTest is Test {
     uint256[] ids;
 
     function setUp() public {
-        vm.createSelectFork("https://mainnet.gateway.tenderly.co");
+        vm.createSelectFork(vm.envOr("FORK_RPC", string("https://mainnet.gateway.tenderly.co")), 26644020);
         caller = makeAddr("pack-vault-test-harvest-caller");
         assertEq(caller.code.length, 0);
         assertEq(caller.balance, 0);
@@ -52,7 +52,7 @@ contract ForkHarvestScaleTest is Test {
         for (uint256 i; i < n; ++i) out[i] = ids[i];
     }
 
-    function _harvest(uint256 n) internal {
+    function _harvest(uint256 n) internal returns (uint256) {
         uint256[] memory b = _first(n);
         vm.cool(MANAGER);
         vm.cool(IMPL);
@@ -62,6 +62,7 @@ contract ForkHarvestScaleTest is Test {
         PackManager(payable(MANAGER)).harvest(b, 0);
         g -= gasleft();
         console2.log("harvest listings", b.length, "gas", g);
+        return g;
     }
 
     function _fwaOnly(uint256 n) internal {
@@ -79,6 +80,17 @@ contract ForkHarvestScaleTest is Test {
     function test_harvest32() public { _harvest(32); }
     function test_harvest64() public { _harvest(64); }
     function test_harvestAll() public { _harvest(type(uint256).max); }
+
+    /// The bound itself: a full 200-listing harvest stays under 16,777,216 / 1.5 (a wallet's estimate pad),
+    /// and 201 is refused. Needs a manager with at least 201 listings holding fees (0x4316...6084 had 205).
+    function test_harvestAtBoundFitsWithWalletPad() public {
+        vm.skip(ids.length < 201);
+        uint256 g = _harvest(200);
+        assertLt(g, uint256(16_777_216) * 2 / 3);
+        uint256[] memory b = _first(201);
+        vm.expectRevert();
+        PackManager(payable(MANAGER)).harvest(b, 0);
+    }
     function test_fwa16() public { _fwaOnly(16); }
     function test_fwaAll() public { _fwaOnly(type(uint256).max); }
 }
